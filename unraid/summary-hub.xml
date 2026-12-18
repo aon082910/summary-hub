@@ -35,6 +35,9 @@ First login: user aon0829. Open the web UI from your local network and enter the
   <Requires>An OpenAI-compatible AI endpoint (OmniRoute and/or AI-Hub) with an API key. Internet access to download videos.</Requires>
   <Date>2026-12-19</Date>
   <Changes>
+### 0.5.2
+New MCP tool `ask_notes`: Claude can ask a question and get an answer from your notes with sources (about $0.001 each, counts toward the daily budget).
+
 ### 0.5.1
 New command `summary-hub import-catalog` moves a catalog from another machine and rewrites its paths, so a new install does not process the Processing folder again.
 
