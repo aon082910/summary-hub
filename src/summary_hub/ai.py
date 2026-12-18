@@ -110,7 +110,8 @@ class AIClient:
                 return extract_json(res.text), res
             except ValueError as e:
                 errors.append(f"{res.model}: {e}")
-                log.warning("tier %s: bad JSON from %s", tier, res.model)
+                log.warning("tier %s: bad JSON from %s (%d chars, %s completion tokens, ends %r)", tier, res.model,
+                            len(res.text), (res.usage or {}).get("completion_tokens", "?"), res.text.strip()[-40:])
                 skip = res.index + 1
         raise AIError(f"tier '{tier}': no valid JSON ({'; '.join(errors)})")
 

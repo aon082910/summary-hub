@@ -325,6 +325,31 @@ create table if not exists flashcards (
   model text,
   created text
 );
+create table if not exists kv (
+  k text primary key, v text
+);
+create table if not exists generated_files (
+  path text primary key,         -- file Summary-Hub wrote (reports, digests); hash of what it wrote
+  hash text, written text
+);
+create table if not exists watch_sources (
+  id integer primary key,
+  url text unique not null,      -- channel or playlist
+  name text,
+  enabled integer default 1,
+  backfill integer default 0,    -- videos queued by the first check
+  added text, last_checked text, last_error text
+);
+create table if not exists watch_seen (
+  source_id integer, url_key text, primary key (source_id, url_key)
+);
+create table if not exists saved_links (
+  url_key text primary key,      -- Facebook Saved link from import-facebook
+  url text, title text, added text
+);
+create table if not exists ideas_seen (
+  note_rel text primary key, hash text, added text
+);
 create table if not exists inbox_seen (
   path text primary key,
   size integer,
@@ -543,6 +568,13 @@ class Catalog:
                                 (day,)).fetchone()[0]
         extra = self.db.execute("select coalesce(sum(usd),0) from spend where day=?", (day,)).fetchone()[0]
         return float(items) + float(extra)
+
+    def kv_get(self, k: str, default: str = "") -> str:
+        row = self.db.execute("select v from kv where k=?", (k,)).fetchone()
+        return row[0] if row else default
+
+    def kv_set(self, k: str, v: str) -> None:
+        self.db.execute("insert into kv(k,v) values(?,?) on conflict(k) do update set v=excluded.v", (k, v))
 
     def add_spend(self, usd: float, what: str) -> None:
         """AI cost that does not belong to a queue item (ask, digests); counts toward the daily cap."""

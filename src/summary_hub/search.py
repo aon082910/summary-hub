@@ -56,6 +56,7 @@ FTS = "create virtual table if not exists fts using fts5(title, heading, text, t
 # -- parsing -----------------------------------------------------------------
 
 def split_front(text: str) -> tuple[dict, str]:
+    text = text.lstrip("\ufeff")          # a note saved by a Windows editor may start with a BOM
     if text.startswith("---"):
         end = text.find("\n---", 3)
         if end > 0:

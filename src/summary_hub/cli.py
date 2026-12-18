@@ -56,9 +56,12 @@ def cmd_import_facebook(args) -> int:
             print(f"  {url}  {title[:60]}")
         return 0
     cat = Catalog(s.catalog_path)
+    from . import saved
+    saved.record(cat, links)
     res = intake.enqueue_many(cat, links, "facebook-export")
     cat.close()
     print("added:", res)
+    print("when it is processed, list what to remove from Facebook with: summary-hub saved")
     return 0 if not args.run else _run_queue(s, args)
 
 
@@ -482,6 +485,95 @@ def cmd_upgrade(args) -> int:
     return 1 if rep["failed"] else 0
 
 
+def cmd_watch(args) -> int:
+    from . import watch
+    s = load_settings()
+    cat = Catalog(s.catalog_path)
+    try:
+        if args.action == "add":
+            try:
+                sid = watch.add(cat, args.target or "", args.name or "", args.backfill)
+            except ValueError as e:
+                print(e)
+                return 2
+            print(f"watching #{sid}; the first check queues the newest {args.backfill} video(s) "
+                  f"and remembers the rest. Check now: summary-hub watch check")
+        elif args.action == "remove":
+            print("removed" if watch.remove(cat, int(args.target or 0)) else "no such source")
+        elif args.action == "check":
+            rep = watch.check(cat)
+            print(f"checked {rep['checked']} source(s); queued {rep['queued']} new video(s)")
+            for e in rep["errors"]:
+                print("error:", e)
+            if rep["queued"] and not args.queue_only:
+                cat.close()
+                return _run_queue(s, args)
+        else:
+            for r in watch.sources_list(cat):
+                print(f"#{r['id']} {r['name']}  {r['url']}  last check: {r['last_checked'] or 'never'}"
+                      + (f"  ERROR {r['last_error']}" if r["last_error"] else ""))
+            print(f"checked every {s.watch_every_hours:g} h while 'serve' runs")
+    finally:
+        cat.close()
+    return 0
+
+
+def cmd_digest(args) -> int:
+    from . import digest
+    s = load_settings()
+    cat = Catalog(s.catalog_path)
+    try:
+        print("wrote", digest.write(s, cat, hours=args.hours))
+    finally:
+        cat.close()
+    return 0
+
+
+def cmd_saved(args) -> int:
+    from . import saved
+    s = load_settings()
+    cat = Catalog(s.catalog_path)
+    try:
+        rep = saved.report(s, cat)
+        if not any(rep.values()):
+            print("no Facebook Saved links yet: run 'summary-hub import-facebook <export>' first")
+            return 2
+        for key, label in saved.CATEGORIES:
+            print(f"{len(rep[key]):>5}  {label}")
+        for f in saved.write(s, cat, with_csv=not args.no_csv):
+            print("wrote", f)
+    finally:
+        cat.close()
+    return 0
+
+
+def cmd_ideas(args) -> int:
+    from . import ideas
+    s = load_settings()
+    path = s.library_dir / ideas.IDEAS_REL
+    if args.action == "show":
+        print(path.read_text(encoding="utf-8") if path.is_file() else "no ideas file yet: run 'summary-hub ideas scan'")
+        return 0
+    ai = _ai_if_keys(s)
+    if ai is None:
+        print("scanning for ideas needs an API key (OMNIROUTE_API_KEY or AIHUB_API_KEY)")
+        return 2
+    cat = Catalog(s.catalog_path)
+    try:
+        rep = ideas.scan(s, ai, cat, limit=args.limit, force=args.force)
+    finally:
+        cat.close()
+    print(f"{rep['candidates']} business note(s) not read yet; read {rep['asked']}; {rep['ideas']} new idea(s), "
+          f"${rep['usd']:.4f}")
+    if rep["stopped_by_budget"]:
+        print(f"stopped: daily budget of ${s.daily_usd_max:.2f} used up")
+    for f in rep["failed"]:
+        print("failed:", f)
+    if rep["ideas"]:
+        print("added to", path)
+    return 0
+
+
 def cmd_serve(args) -> int:
     from . import web
     web.serve(host=args.host, port=args.port, workers=args.workers)
@@ -645,6 +737,29 @@ def main(argv: list[str] | None = None) -> int:
     up.add_argument("--limit", type=int, help="upgrade at most this many notes")
     up.add_argument("--show", type=int, default=20, help="notes listed in the plan")
     up.set_defaults(fn=cmd_upgrade)
+
+    wt = sub.add_parser("watch", help="follow YouTube channels or playlists; new uploads are queued (checked while 'serve' runs)")
+    wt.add_argument("action", choices=["add", "list", "remove", "check"])
+    wt.add_argument("target", nargs="?", help="channel or playlist link (add) or source id (remove)")
+    wt.add_argument("--name", help="add: a short name for the digest")
+    wt.add_argument("--backfill", type=int, default=0, help="add: also queue the newest N videos at the first check")
+    wt.add_argument("--queue-only", action="store_true", help="check: queue only, do not process now")
+    workers_arg(wt)
+    wt.set_defaults(fn=cmd_watch)
+
+    dg = sub.add_parser("digest", help="write the morning digest note (what was finished lately)")
+    dg.add_argument("--hours", type=float, default=24)
+    dg.set_defaults(fn=cmd_digest)
+
+    sd = sub.add_parser("saved", help="Facebook Saved clean-up report (after import-facebook)")
+    sd.add_argument("--no-csv", action="store_true")
+    sd.set_defaults(fn=cmd_saved)
+
+    ib = sub.add_parser("ideas", help="business ideas from your business and marketing notes, added to one running note")
+    ib.add_argument("action", choices=["scan", "show"])
+    ib.add_argument("--limit", type=int, default=10, help="notes read in this run")
+    ib.add_argument("--force", action="store_true", help="read notes again that were already read")
+    ib.set_defaults(fn=cmd_ideas)
 
     ob = sub.add_parser("obsidian", help="copy chosen notes into an Obsidian vault folder (SUMMARY_HUB_OBSIDIAN_DIR)")
     ob.add_argument("action", choices=["add", "remove", "list", "sync", "recopy"])

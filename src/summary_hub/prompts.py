@@ -190,3 +190,15 @@ Rules:
 Note:
 {note}
 Item tag: {nonce}"""
+
+IDEAS = """You read a study note and suggest practical business ideas for AllorNothingHQ: a small online business
+run by one person that sells products (Etsy, Shopify, Gumroad, 3D prints, digital files) and builds small apps.
+Only suggest an idea the note really supports (a tactic, product, price, listing or marketing step to try).
+Return ONLY a JSON object: {{"ideas": [{{"idea": "one clear sentence, starting with a verb", "why": "short reason from the note"}}]}}
+Give 0 to 3 ideas; return {{"ideas": []}} when the note holds nothing usable. Do not repeat ideas already listed.
+Ideas already listed:
+{existing}
+
+Note ("{title}"):
+{note}
+Item tag: {nonce}"""

@@ -45,6 +45,9 @@ class Settings:
     auto_skill_drafts: bool = True       # draft a skill when a course summary says it teaches a method
     skills_dir: Path | None = None       # skill library for `skill approve` (SUMMARY_HUB_SKILLS_DIR)
     obsidian_dir: Path | None = None     # vault folder for `obsidian sync` (SUMMARY_HUB_OBSIDIAN_DIR)
+    automation: bool = True              # `serve` runs channel checks, ideas and the digest (SUMMARY_HUB_AUTOMATION=0 stops it)
+    watch_every_hours: float = 6.0       # SUMMARY_HUB_WATCH_EVERY
+    digest_hour: int = 7                 # SUMMARY_HUB_DIGEST_HOUR (0-23, container time); -1 = no daily digest
 
     @property
     def work_dir(self) -> Path:
@@ -97,6 +100,9 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         auto_skill_drafts=env.get("SUMMARY_HUB_AUTO_SKILLS", "1") != "0",
         skills_dir=Path(env["SUMMARY_HUB_SKILLS_DIR"]) if env.get("SUMMARY_HUB_SKILLS_DIR") else None,
         obsidian_dir=Path(env["SUMMARY_HUB_OBSIDIAN_DIR"]) if env.get("SUMMARY_HUB_OBSIDIAN_DIR") else None,
+        automation=env.get("SUMMARY_HUB_AUTOMATION", "1") != "0",
+        watch_every_hours=float(env.get("SUMMARY_HUB_WATCH_EVERY") or 6),
+        digest_hour=int(env.get("SUMMARY_HUB_DIGEST_HOUR") or 7),
     )
 
 

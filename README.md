@@ -34,6 +34,9 @@ Downloaded media stays in `<processing>/_work/item-N/` until you approve deletin
 | `SUMMARY_HUB_START_PAUSED` | `1` starts `serve` with the workers paused |
 | `SUMMARY_HUB_MAX_UPLOAD_MB` | Largest web upload (default 4096) |
 | `SUMMARY_HUB_INDEX_EVERY` | Seconds between search index updates in `serve` (default 300) |
+| `SUMMARY_HUB_AUTOMATION` | `0` stops the scheduler in `serve` (channel checks, ideas, digest). Default on |
+| `SUMMARY_HUB_WATCH_EVERY` | Hours between channel checks (default 6) |
+| `SUMMARY_HUB_DIGEST_HOUR` | Hour of day (container time zone) when the morning digest and the ideas scan run; -1 = off. Default 7 |
 | `SUMMARY_HUB_OBSIDIAN_DIR` | Vault folder that `obsidian sync` copies chosen notes into |
 
 ## Commands
@@ -72,6 +75,10 @@ summary-hub obsidian add|remove|list|sync|recopy    # copy chosen notes into the
 summary-hub merge scan|list|apply <id>|review|dismiss <id>   # merge near-duplicate notes (you confirm each one)
 summary-hub flashcards make|export|list <course, book, folder or note>   # Anki and Obsidian flashcards
 summary-hub upgrade [paths] [--apply] [--force] [--times]   # add recipe cards, checklists and clip times to older notes
+summary-hub watch add|list|remove|check             # follow YouTube channels; new uploads are queued
+summary-hub digest                                  # write the morning digest note now
+summary-hub saved                                   # Facebook Saved clean-up report (after import-facebook)
+summary-hub ideas scan|show                         # business ideas from business and marketing notes
 summary-hub cleanup                                 # list downloaded media waiting for deletion
 summary-hub cleanup --approve 3 4 | all             # delete after you approve
 ```
@@ -166,6 +173,15 @@ Set `SUMMARY_HUB_OBSIDIAN_DIR` to a folder in the vault. Choose notes or folders
 - **Flashcards.** `summary-hub flashcards make "<course or book name>"` (or a library folder or note, or the Flashcards page) asks the writer model for up to 6 cards per note and writes, in `flashcards/<name>/`: an Anki file (`.tsv`; in Anki use File > Import), a `.csv`, and a Markdown file with `question::answer` lines for the Obsidian Spaced Repetition plugin. Cards are kept per note; a note that did not change is not asked again (`--force` redoes it). A Markdown file you edited is never overwritten; a new `(new)` file is written next to it.
 - **Upgrade older notes.** `summary-hub upgrade` only lists what it would do and the rough cost. `--apply` rewrites the notes (one writer call each); `--times` also fetches the captions again so steps get clip times (YouTube and similar; a 429 from the site just means no times). A copy of every old note goes to `<data>/note-backups/`. Notes you edited by hand (the file is newer than its `processed` time) are never changed, and notes already upgraded are skipped unless `--force`.
 - Every AI call here counts toward the daily budget (`Catalog.add_spend`) and stops when it is used up.
+
+## Automation
+
+While `summary-hub serve` runs (the Unraid container does), a scheduler thread wakes every 10 minutes. Turn it off with `SUMMARY_HUB_AUTOMATION=0`. Last-run times are kept in the catalog, so a restart does not repeat a job.
+
+- **Channel watch.** `summary-hub watch add https://www.youtube.com/@name --name "Name"` (or the Watch page) follows a channel or playlist. Every `SUMMARY_HUB_WATCH_EVERY` hours (default 6) its newest 15 videos are listed and the ones not seen before go to the normal queue, so the daily budget still applies. The first check queues nothing unless you pass `--backfill N` (the newest N videos); older videos are just remembered. A channel that cannot be read shows its error on the Watch page and does not stop the others.
+- **Morning digest.** Once a day after `SUMMARY_HUB_DIGEST_HOUR` (default 7) `digests/<date> Morning digest.md` is written with no AI call: the notes finished in the last 24 hours, grouped by watched channel, each with its summary and link, plus failed items and the queue state. `summary-hub digest` writes it now. A digest you edited is never overwritten; a `(new)` file is written beside it.
+- **Facebook Saved clean-up report.** `import-facebook` remembers every link. `summary-hub saved` (or the Saved page) sorts them into: kept as a note, already in the library, nothing useful (a guess: a note with no real summary, or one key point and no steps; check before deleting), could not open (private, removed, needs a login, with the reason) and still waiting. It writes `reports/Facebook Saved clean-up.md` (a `- [ ]` box and the Facebook link per item, so you can empty your Saved list by hand) and a `.csv`. No AI call, nothing is removed from Facebook.
+- **Business ideas.** Notes whose topic is Business, Marketing or Money, or whose tags name Etsy, Shopify, selling and similar (and the summary pages of courses and books), are read once each. The writer model suggests up to 3 concrete ideas per note for AllorNothingHQ, which are only appended to `ideas/AllorNothingHQ Ideas.md` as `- [ ]` lines with a link to the note. Existing text is never rewritten, so your ticks and edits stay, and listed ideas are not repeated. Up to 10 notes a day are read by the scheduler (about $0.001 each, counted in the daily budget); `summary-hub ideas scan --limit N` or the Ideas page does it now.
 
 ## Windows (development)
 

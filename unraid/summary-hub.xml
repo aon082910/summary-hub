@@ -21,7 +21,7 @@ Turns videos, courses and books into Markdown study notes and draft Claude skill
 
 Give it Facebook reels and videos, YouTube videos, playlists and channels, or any yt-dlp site, plus downloaded video files, course folders, and EPUB, PDF, DOCX or text books. Short clips are watched (picture and sound), long videos are transcribed with still frames read for slides and on-screen text, and books are split by chapter. Each item becomes one note; courses and books also get a summary page and, when they teach a method, a draft skill that a second model checks line by line.
 
-Search and ask your notes (keyword and meaning search, answers with sources), recipe cards and repair checklists, clip links that open a video at the right moment, merging of near-duplicate notes (you confirm each merge), and Anki and Obsidian flashcards from course and book notes.
+Search and ask your notes (keyword and meaning search, answers with sources), recipe cards and repair checklists, clip links that open a video at the right moment, merging of near-duplicate notes (you confirm each merge), and Anki and Obsidian flashcards from course and book notes. It can also watch YouTube channels, write a morning digest of new notes, report on your Facebook Saved list, and collect business ideas from your business notes.
 
 AI comes only from your own OpenAI-compatible endpoints (OmniRoute and AI-Hub). A daily spending cap stops the queue when it is reached.
 
@@ -35,6 +35,9 @@ First login: user aon0829. Open the web UI from your local network and enter the
   <Requires>An OpenAI-compatible AI endpoint (OmniRoute and/or AI-Hub) with an API key. Internet access to download videos.</Requires>
   <Date>2026-12-18</Date>
   <Changes>
+### 0.3.0
+Automation: watch YouTube channels and playlists (new uploads are queued), a morning digest note, a Facebook Saved clean-up report, and a running business-ideas note. New pages Watch, Saved and Ideas.
+
 ### 0.2.0
 Search page with Ask (answers only from your notes, with sources), a search index kept up to date in the background, and an MCP server and Obsidian copy for use on Windows. Better notes: Ingredients and Method for recipes, Tools and a checklist for repairs, clip links that open the video at that step. New Merge page (near-duplicate notes become one best-version note; originals are kept and you confirm each merge) and Flashcards page (Anki .tsv, .csv and Obsidian Markdown). New CLI commands: summary-hub merge, flashcards and upgrade (older notes, opt-in). Everything counts toward the daily budget.
 
@@ -65,5 +68,8 @@ Videos, courses and books to Markdown notes and Claude skills, using your own AI
   <Config Name="Skill library (optional)" Target="/skills" Default="" Mode="rw" Description="Optional. Mount a skill library folder here and set SUMMARY_HUB_SKILLS_DIR=/skills to approve skills from the web UI. Otherwise approve on Windows with the CLI" Type="Path" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="Skill library path in container" Target="SUMMARY_HUB_SKILLS_DIR" Default="" Mode="" Description="Set to /skills when the skill library is mounted" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="Facebook cookies file" Target="SUMMARY_HUB_COOKIES" Default="" Mode="" Description="Optional. Path inside the container to a cookies.txt (for example /config/cookies.txt) for private Facebook videos and group posts. You export and place it yourself; it is a login secret" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Automation on" Target="SUMMARY_HUB_AUTOMATION" Default="1" Mode="" Description="0 = no automatic channel checks, business-ideas scan or morning digest" Type="Variable" Display="advanced" Required="false" Mask="false">1</Config>
+  <Config Name="Channel check every (hours)" Target="SUMMARY_HUB_WATCH_EVERY" Default="6" Mode="" Description="How often watched YouTube channels are checked for new videos" Type="Variable" Display="advanced" Required="false" Mask="false">6</Config>
+  <Config Name="Morning digest hour" Target="SUMMARY_HUB_DIGEST_HOUR" Default="7" Mode="" Description="Hour of the day (0-23, uses the TZ setting) for the morning digest note and the business-ideas scan; -1 = off" Type="Variable" Display="advanced" Required="false" Mask="false">7</Config>
   <Config Name="Auto skill drafts" Target="SUMMARY_HUB_AUTO_SKILLS" Default="1" Mode="" Description="0 = do not draft a skill automatically after a course or book summary" Type="Variable" Display="advanced" Required="false" Mask="false">1</Config>
 </Container>

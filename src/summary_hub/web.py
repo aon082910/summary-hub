@@ -85,6 +85,31 @@ class WorkerControl:
         self.index_thread = threading.Thread(target=loop, name="summary-hub-indexer", daemon=True)
         self.index_thread.start()
 
+    def start_scheduler(self, every: float = 600):
+        """Channel checks, business ideas and the morning digest (see automation.tick)."""
+        if not self.s.automation or (self.sched_thread and self.sched_thread.is_alive()):
+            return
+        from . import automation
+
+        def loop():
+            if self._sched_stop.wait(30):
+                return
+            while True:
+                try:
+                    for msg in automation.tick(self.s, self.ai()):
+                        print(f"automation: {msg}", flush=True)
+                except Exception:  # noqa: BLE001
+                    log.exception("automation tick failed")
+                if self._sched_stop.wait(every):
+                    return
+
+        self._sched_stop = threading.Event()
+        self.sched_thread = threading.Thread(target=loop, name="summary-hub-scheduler", daemon=True)
+        self.sched_thread.start()
+
+    sched_thread = None
+    _sched_stop = threading.Event()
+
     @property
     def running(self) -> bool:
         return bool(self.thread and self.thread.is_alive())
@@ -135,7 +160,7 @@ form.inline{display:inline}pre.note{white-space:pre-wrap;word-wrap:break-word;fo
 a{color:var(--accent)}
 </style></head><body>
 {% if nav %}<header><b>Summary-Hub</b>
-{% for href, label in [("/", "Queue"), ("/add", "Add"), ("/search", "Search"), ("/library", "Library"), ("/merge", "Merge"), ("/flashcards", "Flashcards"), ("/skills", "Skills"), ("/cleanup", "Cleanup"), ("/settings", "Settings")] %}
+{% for href, label in [("/", "Queue"), ("/add", "Add"), ("/search", "Search"), ("/library", "Library"), ("/merge", "Merge"), ("/flashcards", "Flashcards"), ("/watch", "Watch"), ("/saved", "Saved"), ("/ideas", "Ideas"), ("/skills", "Skills"), ("/cleanup", "Cleanup"), ("/settings", "Settings")] %}
 <a href="{{ href }}" class="{{ 'on' if active == href else '' }}">{{ label }}</a>{% endfor %}
 <form class="inline" method="post" action="/logout" style="margin-left:auto"><button class="plain">Log out</button></form>
 </header>{% endif %}
@@ -234,6 +259,32 @@ notes that did not change are not asked again.</p>
 {% if c.cards %}<a href="/flashcards/download?name={{ c.name|urlq }}&fmt=tsv">Anki .tsv</a> · <a href="/flashcards/download?name={{ c.name|urlq }}&fmt=csv">.csv</a>
 · <a href="/library?path=flashcards/{{ c.name|urlq }}">Markdown</a>{% endif %}</td></tr>{% endfor %}
 {% if not rows %}<tr><td class="muted" colspan="5">no courses or books yet</td></tr>{% endif %}</table></div>{% endblock %}""",
+    "watch.html": """{% extends "base.html" %}{% block body %}<div class="card"><h1>Channel watch</h1>
+<p class="muted">New uploads of the channels and playlists below are queued every {{ every }} hours while this server runs (the daily budget still applies).
+A morning digest note ({{ digest_hour }}) lists what was finished.</p>
+<form method="post" action="/watch/add"><input type="text" name="url" placeholder="https://www.youtube.com/@ThisOldHouse" style="width:55%">
+<input type="text" name="name" placeholder="name (optional)" style="width:18%"> <label>newest to take now <input type="text" name="backfill" value="0" style="width:3em"></label>
+<button>Watch</button></form></div>
+<div class="card"><table><tr><th>Name</th><th>Link</th><th>Last check</th><th></th></tr>
+{% for r in rows %}<tr><td>{{ r.name }}</td><td class="muted">{{ r.url }}</td><td>{{ r.last_checked or "never" }}{% if r.last_error %}<br><span class="bad">{{ r.last_error }}</span>{% endif %}</td>
+<td><form class="inline" method="post" action="/watch/{{ r.id }}/remove"><button class="plain">Stop</button></form></td></tr>{% endfor %}
+{% if not rows %}<tr><td class="muted" colspan="4">nothing watched yet</td></tr>{% endif %}</table>
+<form class="inline" method="post" action="/watch/check"><button>Check now</button></form>
+<form class="inline" method="post" action="/watch/digest"><button class="plain">Write the digest now</button></form></div>{% endblock %}""",
+    "saved.html": """{% extends "base.html" %}{% block body %}<div class="card"><h1>Facebook Saved clean-up</h1>
+<p class="muted">What happened to every link from <code>import-facebook</code>. Remove items from your Saved list on Facebook by hand; the report is also written to
+<code>reports/Facebook Saved clean-up.md</code> and <code>.csv</code>.</p>
+<form class="inline" method="post" action="/saved/write"><button>Write the report files</button></form></div>
+{% for key, label, items in cats %}{% if items %}<div class="card"><h2>{{ label }} ({{ items|length }})</h2><table>
+{% for r in items[:200] %}<tr><td>{% if r.note %}<a href="/library?path={{ r.note|urlq }}">{{ r.title or r.url }}</a>{% else %}{{ r.title or "(no title)" }}{% endif %}
+<span class="muted">{{ r.why }}</span><br><a class="muted" href="{{ r.url }}" rel="noreferrer noopener">{{ r.url }}</a></td></tr>{% endfor %}</table>
+{% if items|length > 200 %}<p class="muted">first 200 shown; the report file has all.</p>{% endif %}</div>{% endif %}{% endfor %}
+{% if empty %}<div class="card muted">no Saved links yet: run <code>summary-hub import-facebook &lt;export&gt;</code></div>{% endif %}{% endblock %}""",
+    "ideas.html": """{% extends "base.html" %}{% block body %}<div class="card"><h1>Business ideas</h1>
+<p class="muted">{{ waiting }} business or marketing note(s) not read yet. Reading a note uses the writer model and counts toward the daily budget.
+Ideas are only added at the end of <code>{{ rel }}</code>; tick them there.</p>
+<form class="inline" method="post" action="/ideas/scan"><button>Look for new ideas</button></form></div>
+<div class="card"><pre class="note">{{ text }}</pre></div>{% endblock %}""",
     "skills.html": """{% extends "base.html" %}{% block body %}<div class="card"><h1>Skill drafts</h1>
 <p class="muted">{% if skills_dir %}Approve copies a draft into <code>{{ skills_dir }}</code> and adds it to INDEX.md.
 {% else %}No skill library is mounted here, so approve from Windows: <code>summary-hub skill approve &lt;name&gt; --to "D:\\AI Skills"</code>
@@ -300,10 +351,12 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
             control.start()
         if start_worker:
             control.start_indexer(float(os.environ.get("SUMMARY_HUB_INDEX_EVERY", "300")))
+            control.start_scheduler()
         yield
         control.stop(wait=5)
         if control.index_thread:
             control._indexer_stop.set()
+        control._sched_stop.set()
 
     app = FastAPI(title="Summary-Hub", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None,
                   openapi_url=None)
@@ -678,6 +731,110 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
             return PlainTextResponse("no cards yet", status_code=404)
         return Response(path.read_bytes(), media_type="text/tab-separated-values" if fmt == "tsv" else "text/csv",
                         headers={"Content-Disposition": f'attachment; filename="{quote(path.name)}"'})
+
+    @app.get("/watch")
+    def watch_view(request: Request):
+        from . import watch
+        cat = Catalog(s.catalog_path)
+        try:
+            return page("watch.html", request, title="Watch", active="/watch", rows=watch.sources_list(cat),
+                        every=f"{s.watch_every_hours:g}",
+                        digest_hour=f"at {s.digest_hour}:00" if s.digest_hour >= 0 else "off")
+        finally:
+            cat.close()
+
+    @app.post("/watch/add")
+    def watch_add(url: str = Form(...), name: str = Form(""), backfill: str = Form("0")):
+        from . import watch
+        cat = Catalog(s.catalog_path)
+        try:
+            try:
+                watch.add(cat, url.strip(), name[:80], int(backfill) if backfill.strip().isdigit() else 0)
+            except ValueError as e:
+                return back("/watch", str(e))
+        finally:
+            cat.close()
+        return back("/watch", "added; it is checked soon, or press Check now")
+
+    @app.post("/watch/{sid}/remove")
+    def watch_remove(sid: int):
+        from . import watch
+        cat = Catalog(s.catalog_path)
+        try:
+            watch.remove(cat, sid)
+        finally:
+            cat.close()
+        return back("/watch", "no longer watched (videos already made stay)")
+
+    @app.post("/watch/check")
+    def watch_check():
+        from . import watch
+        cat = Catalog(s.catalog_path)
+        try:
+            rep = watch.check(cat)
+        finally:
+            cat.close()
+        msg = f"checked {rep['checked']} source(s); {rep['queued']} new video(s) queued"
+        return back("/watch", msg + ("; errors: " + "; ".join(rep["errors"])[:200] if rep["errors"] else ""))
+
+    @app.post("/watch/digest")
+    def watch_digest():
+        from . import digest
+        cat = Catalog(s.catalog_path)
+        try:
+            path = digest.write(s, cat)
+        finally:
+            cat.close()
+        return back(f"/library?path={quote(path.relative_to(s.library_dir).as_posix())}", "digest written")
+
+    @app.get("/saved")
+    def saved_view(request: Request):
+        from . import saved
+        cat = Catalog(s.catalog_path)
+        try:
+            rep = saved.report(s, cat)
+        finally:
+            cat.close()
+        return page("saved.html", request, title="Saved", active="/saved",
+                    cats=[(k, label, rep[k]) for k, label in saved.CATEGORIES], empty=not any(rep.values()))
+
+    @app.post("/saved/write")
+    def saved_write():
+        from . import saved
+        cat = Catalog(s.catalog_path)
+        try:
+            files = saved.write(s, cat)
+        finally:
+            cat.close()
+        return back(f"/library?path={quote(files[0].relative_to(s.library_dir).as_posix())}", "report written")
+
+    @app.get("/ideas")
+    def ideas_view(request: Request):
+        from . import ideas
+        cat = Catalog(s.catalog_path)
+        try:
+            waiting = len(ideas.candidates(s, cat))
+        finally:
+            cat.close()
+        path = s.library_dir / ideas.IDEAS_REL
+        text = path.read_text(encoding="utf-8", errors="replace")[:200_000] if path.is_file() else "(no ideas yet)"
+        return page("ideas.html", request, title="Ideas", active="/ideas", waiting=waiting, rel=ideas.IDEAS_REL, text=text)
+
+    @app.post("/ideas/scan")
+    def ideas_scan():
+        from . import ideas
+        ai = control.ai()
+        if ai is None:
+            return back("/ideas", "Scanning needs an API key")
+        cat = Catalog(s.catalog_path)
+        try:
+            rep = ideas.scan(s, ai, cat, limit=10)
+        except Exception as e:  # noqa: BLE001
+            return back("/ideas", f"failed: {str(e)[:200]}")
+        finally:
+            cat.close()
+        msg = f"read {rep['asked']} note(s); {rep['ideas']} new idea(s)"
+        return back("/ideas", msg + ("; stopped at the daily budget" if rep["stopped_by_budget"] else ""))
 
     @app.get("/skills")
     def skills_list(request: Request):
