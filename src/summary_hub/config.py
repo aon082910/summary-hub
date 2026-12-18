@@ -44,6 +44,7 @@ class Settings:
     inline_max_bytes: int = 2_500_000
     auto_skill_drafts: bool = True       # draft a skill when a course summary says it teaches a method
     skills_dir: Path | None = None       # skill library for `skill approve` (SUMMARY_HUB_SKILLS_DIR)
+    obsidian_dir: Path | None = None     # vault folder for `obsidian sync` (SUMMARY_HUB_OBSIDIAN_DIR)
 
     @property
     def work_dir(self) -> Path:
@@ -95,6 +96,7 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         prices={k.lower(): list(v) for k, v in (models.get("prices") or {}).items()},
         auto_skill_drafts=env.get("SUMMARY_HUB_AUTO_SKILLS", "1") != "0",
         skills_dir=Path(env["SUMMARY_HUB_SKILLS_DIR"]) if env.get("SUMMARY_HUB_SKILLS_DIR") else None,
+        obsidian_dir=Path(env["SUMMARY_HUB_OBSIDIAN_DIR"]) if env.get("SUMMARY_HUB_OBSIDIAN_DIR") else None,
     )
 
 

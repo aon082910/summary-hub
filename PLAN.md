@@ -376,3 +376,61 @@ Notes and skills from purchased courses and books are for Joseph's own use. Do n
 - No CI yet. Image pushes are done by hand with `docker buildx build --platform linux/amd64,linux/arm64 --push`.
 - Not tested on real Unraid: PUID 99 file ownership on the share, and `.local` resolution (the template uses the IP).
 - Dev container, image and volume stay until the project ends (P6).
+
+### P6 (started 2026-12-18): Joseph chose all four groups, in this order
+1. Use the library: MCP server, Ask the library, Obsidian sync. **Done 2026-12-18.**
+2. Better notes: recipe cards and repair checklists, merge similar reels, clip timestamps, flashcards.
+3. Automation: channel watch with a morning digest, Facebook Saved clean-up report, business-ideas note.
+4. Courses and links: course progress page with rerun, skill factory with module reference files, send a how-to to SOP-Hub.
+
+### P6 group 1 (2026-12-18): done, not committed
+- `search.py`: the index is `<data>/search.db`.
+  - Notes are cut at `##` headings into parts of about 1400 characters. Each part goes into FTS5 (porter stemming) and gets a float32 vector from the `embed` tier.
+  - Search merges keyword and meaning ranks (reciprocal rank fusion) and shows the best part per note. Question words are dropped from the keyword query.
+  - The index keeps the model that made it (`meta.embed_model`); vectors are never mixed; `index --rebuild-vectors` starts over.
+  - `ask()` sends the best 8 parts (at most 2 per note) to the writer tier and asks for [n] citations. The cost goes to the new `spend` table, which counts toward the daily cap. With no match there is no AI call.
+- `ai.embed()`. The `embed` tier is now Mistral embed (OmniRoute) first, then bge-m3 (AI-Hub). bge-m3 answered once in the probe but gave 429 twice after that, and the Cohere embed model rejects OpenAI-style input.
+- `mcp_server.py` (`summary-hub mcp`, stdio, mcp 2.3 `MCPServer`, optional extra `[mcp]`), read-only tools:
+  - `search_notes` and `get_note` (the transcript is left out by default);
+  - `browse`;
+  - `list_skills` and `get_skill` (drafts and review copies in the library, approved copies in the skill library).
+  - It works with no API key (keyword search only). That matters because `uc run` buffers output and cannot wrap a stdio server.
+- `obsidian.py` plus the `obsidian_include` and `obsidian_sync` tables:
+  - You choose notes or folders; they are copied to `SUMMARY_HUB_OBSIDIAN_DIR/<same path>`.
+  - Nothing is ever deleted. Vault edits are kept, and vault deletions are respected (`recopy` undoes that). A same-name file that Summary-Hub did not write is left alone.
+- Web: Search page with an Ask button, a "Copy to Obsidian" button on notes and folders (only when the vault folder is set), and an indexer thread in `serve` (every `SUMMARY_HUB_INDEX_EVERY`, default 300 s). `back()` now handles URLs that already have a query.
+- CLI: `index`, `search`, `ask`, `mcp`, `obsidian add|remove|list|sync|recopy`. numpy added to the dependencies.
+- Tests: 82 pass (9 new).
+- Live run on the NAS library:
+  - 41 notes and 238 parts embedded;
+  - keyword and meaning search both found the right notes;
+  - `ask` gave a correct answer with 8 cited sources for $0.0009;
+  - the MCP stdio client test passed all 5 tools;
+  - the dev container indexes in the background with numpy.
+
+### P6 group 1 open items
+- Joseph's choices: the vault folder for Obsidian sync, and whether to register `summary-hub mcp` in Claude's `.mcp.json`.
+- The MCP server has no meaning search on Windows unless a key is in its environment. Possible later step: an HTTP `/mcp` endpoint on the server, with a token.
+
+### P6 group 2: "Better notes" (plan, 2026-12-18)
+Order of work: 1 recipe/repair cards, 2 clip timestamps, 3 merge similar videos, 4 flashcards, then tests, a live check on the NAS library and docs.
+
+1. **Recipe cards and repair checklists.** The writer prompt gets `note_type` (`recipe`, `howto` or `other`), `ingredients` (with amounts), `tools_materials` and `checklist`. `render_note` adds `## Ingredients` and `## Method` (recipe) or `## Tools and materials` and `## Checklist` with `- [ ]` items (how-to); the old sections stay. Frontmatter gets `note_type` (and `note_version: 2`). Existing sections are never dropped.
+2. **Clip timestamps.** `sources` keeps timed captions (`cues`); the writer sees `[MM:SS]` markers and may start a step, key point or chapter with `[MM:SS]` (never invented). `render_note` turns them into links: YouTube `&t=Ns`, Vimeo `#t=Ns`, Facebook watch/video `?t=Ns`; other sites and local files show the time as plain code. Long videos with captions get real section start times.
+3. **Merge similar videos** (`merge.py`, table `merge_proposals`). Note vectors = mean of the note's part vectors from the search index; groups = cosine at or above a threshold (default 0.86), checked against the group centre. `merge scan` stores proposals; nothing is written until the user confirms (`merge apply <id>`, `merge review`, or the web page). The merge call writes one "best version" note in `merged/<Topic>/` with a Sources list (wikilinks and URLs) and `merged_from` in the frontmatter. Originals are never touched or deleted. Cost goes to `Catalog.add_spend("merge")`, and the call is refused when the daily cap is reached.
+4. **Flashcards** (`flashcards.py`, table `flashcards`). From course and book notes (a course or book name, or a library folder or note): the writer makes 3-8 Q/A cards per note, cached by note hash (`--force` redoes). Exports: Anki TSV and CSV, and an Obsidian Markdown file (`Q::A` lines for the Spaced Repetition plugin, tagged `#flashcards`), in `<library>/flashcards/<name>/`. Cost goes to `add_spend("flashcards")`, with a stop at the daily cap.
+5. **Upgrade old notes** (`summary-hub upgrade [paths]`). Default is a dry run; `--apply` rewrites. One writer call per note adds the new sections (and re-times steps when timed captions can be fetched with `--times`). Notes already at `note_version: 2` are skipped unless `--force`. Notes the user edited (file newer than `processed` by more than 2 minutes) are never changed. A copy of the old note goes to `<data>/note-backups/`.
+Web: pages `/merge` and `/flashcards`. Tests in `tests/test_p6_notes.py`.
+
+### P6 group 2 (2026-12-18): done, not committed
+Built as planned above. New modules: `merge.py`, `flashcards.py`, `upgrade.py`; changes in `library.py` (`render_note`, `time_url`, `split_sections`, tables `merge_proposals` and `flashcards`), `sources.py` (`parse_cues`, `timed_text`, `fetch_cues`), `prompts.py`, `pipeline.py`, `search.py` (`note_vectors`, kind `merged`), `cli.py` (`merge`, `flashcards`, `upgrade`) and `web.py` (Merge and Flashcards pages).
+- Tests: 105 pass (23 new in `tests/test_p6_notes.py`).
+- Live check on a scratch copy of the NAS library (41 notes, 8 videos; the NAS itself was not changed), real models:
+  - `upgrade --apply --times`: 8 notes, $0.017 in total. Cooking notes got Ingredients and Method, repair notes got Tools and a checklist, the drywall note got 6 steps with working YouTube time links. One note failed once (both fallback models answered empty) and went through on the second run.
+  - `merge scan`: at 0.80 a load-bearing-wall note was pulled into the two drywall notes (so the OK step matters); at 0.82 the two drywall notes were found (0.93). `merge apply` wrote one good merged note (about $0.003).
+  - `flashcards make` on one note: 6 good cards, $0.0012; Anki TSV, CSV and Markdown written.
+- Findings:
+  - Ingredients only have amounts when the source note or captions had them (old notes often did not).
+  - The first live run put a [MM:SS] marker only every 20 s, so a 33 s reel could only get 00:00 or 00:20. Markers now come every 5 to 20 s depending on the video length (`sources.marker_gap`). Facebook has captions only on some videos.
+  - Group size is capped at 8 notes; the group is built around one seed note, so a loose chain of "similar" notes does not merge.
+- Not done: SOP-Hub link for how-to notes (group 4); a web button for `upgrade` (CLI only on purpose, because it rewrites notes); `merge` only looks at `videos/` notes.

@@ -29,9 +29,10 @@ tiers:
   tagger:       # topic and folder choice
     - {endpoint: aihub, model: auto:fast}
     - {endpoint: omniroute, model: deepseek/deepseek-flash}
-  embed:
-    - {endpoint: aihub, model: ovh/bge-m3}
-    - {endpoint: omniroute, model: cohere/embed-v4.0}
+  embed:        # note search, tested 2026-12-18. An index keeps the model that made it (vectors are never mixed);
+                # the next model is used only when a new index is started. Change models with `index --rebuild-vectors`.
+    - {endpoint: omniroute, model: mistral/mistral-embed, timeout_s: 60}   # 1024 dims, free tier, fast
+    - {endpoint: aihub, model: ovh/bge-m3, timeout_s: 60}                  # 1024 dims, free, often 429 on 2026-12-18
   private:      # sources marked private: never leave AI-Hub free models
     - {endpoint: aihub, model: auto:smart}
 

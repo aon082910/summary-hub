@@ -7,6 +7,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 import yaml
 
@@ -81,11 +82,69 @@ def lesson_path_in(folder: Path, lesson_rel: str) -> Path:
     return folder.joinpath(*parts, safe_name(rel.stem, 100) + ".md")
 
 
-def _chapters(items) -> str:
+NOTE_VERSION = 2          # notes written before P6 group 2 have no note_version
+_TIME_PREFIX = re.compile(r"^\s*\[(\d{1,2}(?::\d{2}){1,2})\]\s*")
+
+
+def clock_to_seconds(text: str) -> int | None:
+    try:
+        parts = [int(x) for x in text.strip().split(":")]
+    except ValueError:
+        return None
+    if not 2 <= len(parts) <= 3:
+        return None
+    sec = 0
+    for p in parts:
+        sec = sec * 60 + p
+    return sec
+
+
+def _clock(seconds: int) -> str:
+    return f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}" if seconds >= 3600 \
+        else f"{seconds // 60:02d}:{seconds % 60:02d}"
+
+
+def time_url(url: str, seconds: int) -> str:
+    """URL that opens the video at `seconds`, or "" when the site has no such link (or it is not a URL)."""
+    if not (url or "").startswith("http"):
+        return ""
+    sp = urlsplit(url)
+    host = (sp.hostname or "").lower()
+    rest = re.sub(r"(^|&)t=[^&]*", "", sp.query).strip("&")        # keep the other parameters exactly as they were
+    add = lambda extra: (rest + "&" if rest else "") + extra  # noqa: E731
+    if host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com"):
+        return urlunsplit(sp._replace(query=add(f"t={seconds}s")))
+    if host == "vimeo.com" or host.endswith(".vimeo.com"):
+        return urlunsplit(sp._replace(fragment=f"t={seconds}s"))
+    if (host == "facebook.com" or host.endswith(".facebook.com")) and ("/watch" in sp.path or "/videos/" in sp.path):
+        return urlunsplit(sp._replace(query=add(f"t={seconds}")))
+    return ""
+
+
+def _timed(text: str, url: str = "") -> str:
+    """'[01:05] cut the board' becomes a link to that moment (or `01:05` when the site has none)."""
+    text = str(text).strip()
+    m = _TIME_PREFIX.match(text)
+    if not m:
+        return text
+    sec = clock_to_seconds(m.group(1))
+    rest = text[m.end():].strip()
+    if sec is None:
+        return rest
+    link = time_url(url, sec)
+    return f"[{_clock(sec)}]({link}) {rest}" if link else f"`{_clock(sec)}` {rest}"
+
+
+def _chapters(items, url: str = "") -> str:
     out = []
     for c in items:
         if isinstance(c, dict):
-            head = " ".join(x for x in (str(c.get("time", "")).strip(), str(c.get("title", "")).strip()) if x)
+            when = str(c.get("time", "")).strip()
+            shown = when
+            first = clock_to_seconds(re.split(r"\s*[-\u2013]\s*", when)[0]) if when else None
+            if first is not None and (link := time_url(url, first)):
+                shown = f"[{when}]({link})"
+            head = " ".join(x for x in (shown, str(c.get("title", "")).strip()) if x)
             out.append(f"- **{head}**: {str(c.get('summary', '')).strip()}".rstrip(": "))
     return "\n".join(out)
 
@@ -100,20 +159,53 @@ def _items(items) -> list:
     return [i for i in items if str(i).strip().strip('"').lower() not in _EMPTY]
 
 
-def _bullets(items) -> str:
-    return "\n".join(f"- {str(i).strip()}" for i in _items(list(items)))
+def _bullets(items, url: str = "") -> str:
+    return "\n".join(f"- {_timed(i, url)}" for i in _items(list(items)))
 
 
-def _numbered(items) -> str:
+def _numbered(items, url: str = "") -> str:
     out = []
     for n, i in enumerate(_items(items), 1):
-        out.append(f"{n}. {re.sub(r'^\s*\d+[.)]\s*', '', str(i)).strip()}")
+        out.append(f"{n}. {_timed(re.sub(r'^\s*\d+[.)]\s*', '', str(i)), url)}")
     return "\n".join(out)
+
+
+def _checklist(items) -> str:
+    out = []
+    for i in _items(items):
+        text = re.sub(r"^\s*(?:[-*]\s*)?(?:\[[ xX]\]\s*)?", "", str(i)).strip()
+        if text:
+            out.append(f"- [ ] {text}")
+    return "\n".join(out)
+
+
+def note_type_of(note: dict) -> str:
+    """'recipe', 'howto' or '' (an ordinary note). A type with nothing to show falls back to ''."""
+    raw = str(note.get("note_type") or "").strip().lower().replace("-", "").replace(" ", "")
+    kind = {"recipe": "recipe", "cooking": "recipe", "howto": "howto", "repair": "howto", "diy": "howto"}.get(raw, "")
+    if kind == "recipe" and _items(note.get("ingredients")):
+        return kind
+    if kind == "howto" and (_items(note.get("tools_materials")) or _items(note.get("checklist"))):
+        return kind
+    return ""
 
 
 def _ts(seconds: float) -> str:
     s = int(seconds or 0)
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
+
+
+def split_sections(body: str) -> tuple[str, list[list[str]]]:
+    """(text before the first '## ' heading, [[heading, text], ...]). Joining them back gives the same note."""
+    head, secs = [], []
+    for line in body.splitlines():
+        if line.startswith("## "):
+            secs.append([line[3:].strip(), []])
+        elif secs:
+            secs[-1][1].append(line)
+        else:
+            head.append(line)
+    return "\n".join(head).rstrip(), [[h, "\n".join(ls).strip("\n")] for h, ls in secs]
 
 
 def render_note(*, meta: dict, note: dict, transcript: str) -> str:
@@ -127,14 +219,20 @@ def render_note(*, meta: dict, note: dict, transcript: str) -> str:
         "topics": [note.get("topic")] + ([note["subtopic"]] if note.get("subtopic") else []),
         "tags": note.get("tags") or [],
         "skill_candidate": bool(note.get("skill_candidate")),
+        **({"note_type": ntype} if (ntype := note_type_of(note)) else {}),
         **({"course": meta["course"], "lesson": meta.get("lesson", "")}
            if meta.get("course") and meta.get("kind") != "book" else {}),
         **({"book": meta["course"], "author": meta.get("creator", ""), "chapter": meta.get("lesson", ""),
             "pages": meta.get("pages", "")} if meta.get("kind") == "book" else {}),
         "watched_with": meta.get("watched_with", ""),
         "summary_model": meta.get("summary_model", ""),
+        "note_version": NOTE_VERSION,
         "processed": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
     }
+    if meta.get("extra_front"):
+        front.update(meta["extra_front"])
+    if meta.get("platform") == "merged":
+        front.pop("duration", None)
     if meta.get("kind") == "book":
         for k in ("duration", "published", "creator"):
             front.pop(k, None)
@@ -144,9 +242,14 @@ def render_note(*, meta: dict, note: dict, transcript: str) -> str:
              f"# {front['title']}", "", f"**TL;DR:** {note.get('tldr', '').strip()}", ""]
     if front["source"].startswith("http"):
         parts += [f"Source: [{meta.get('platform')}]({front['source']})", ""]
-    sections = [("Key points", _bullets(note.get("key_points") or [])),
-                ("Steps", _numbered(note.get("steps") or [])),
-                ("Chapters", _chapters(note.get("chapters") or [])),
+    url = "" if meta.get("kind") == "book" else (meta.get("url") or "")
+    ntype = front.get("note_type", "")
+    sections = [("Key points", _bullets(note.get("key_points") or [], url)),
+                ("Ingredients", _bullets(note.get("ingredients") or []) if ntype == "recipe" else ""),
+                ("Tools and materials", _bullets(note.get("tools_materials") or []) if ntype == "howto" else ""),
+                ("Method" if ntype == "recipe" else "Steps", _numbered(note.get("steps") or [], url)),
+                ("Checklist", _checklist(note.get("checklist") or []) if ntype == "howto" else ""),
+                ("Chapters", _chapters(note.get("chapters") or [], url)),
                 ("Worth keeping (lists, tables, definitions)" if meta.get("kind") == "book"
                  else "What is shown on screen", _bullets(note.get("on_screen") or [])),
                 ("Quotes worth keeping", _bullets(f'"{q}"' for q in _items(note.get("quotes"))))]
@@ -189,6 +292,38 @@ create table if not exists courses (
   error text,
   created text not null,
   updated text not null
+);
+create table if not exists spend (
+  id integer primary key,
+  day text not null,             -- UTC date, matches spent_today
+  usd real not null,
+  what text                      -- ask, digest, merge ...
+);
+create table if not exists obsidian_include (
+  rel text primary key,          -- note or folder under the library, chosen for the vault
+  added text
+);
+create table if not exists obsidian_sync (
+  rel text primary key,          -- note path under the library (and under the vault folder)
+  src_hash text,                 -- library file when last copied
+  dst_hash text,                 -- vault file right after that copy
+  synced text
+);
+create table if not exists merge_proposals (
+  id integer primary key,
+  key text unique not null,      -- hash of the sorted note paths
+  paths text not null,           -- JSON list of notes (relative to the library)
+  sim real,                      -- mean similarity of the group
+  status text not null,          -- pending | merged | dismissed
+  merged_path text,
+  created text, updated text
+);
+create table if not exists flashcards (
+  note_rel text primary key,     -- note under the library; "export:<rel>" rows hold hashes of exported files
+  note_hash text,
+  cards text,                    -- JSON [{q, a}]
+  model text,
+  created text
 );
 create table if not exists inbox_seen (
   path text primary key,
@@ -404,8 +539,16 @@ class Catalog:
 
     def spent_today(self) -> float:
         day = _now_dt().strftime("%Y-%m-%d")
-        return float(self.db.execute("select coalesce(sum(cost_usd),0) from items where substr(coalesce(finished,updated),1,10)=?",
-                                     (day,)).fetchone()[0])
+        items = self.db.execute("select coalesce(sum(cost_usd),0) from items where substr(coalesce(finished,updated),1,10)=?",
+                                (day,)).fetchone()[0]
+        extra = self.db.execute("select coalesce(sum(usd),0) from spend where day=?", (day,)).fetchone()[0]
+        return float(items) + float(extra)
+
+    def add_spend(self, usd: float, what: str) -> None:
+        """AI cost that does not belong to a queue item (ask, digests); counts toward the daily cap."""
+        if usd > 0:
+            self.db.execute("insert into spend(day, usd, what) values(?,?,?)",
+                            (_now_dt().strftime("%Y-%m-%d"), usd, what))
 
     def rows(self, where: str = "1=1", args: tuple = ()):
         return self.db.execute(f"select * from items where {where} order by id", args).fetchall()

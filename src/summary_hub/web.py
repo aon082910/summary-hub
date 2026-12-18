@@ -42,6 +42,48 @@ class WorkerControl:
         self.thread: threading.Thread | None = None
         self.stop_event = threading.Event()
         self.started: float | None = None
+        self._index = None
+        self._ai = None
+        self._ai_made = False
+        self.index_thread: threading.Thread | None = None
+
+    def index(self):
+        """Shared search index (one SQLite connection, guarded by the index's own lock)."""
+        if self._index is None:
+            from .search import Index
+            self._index = Index(self.s)
+        return self._index
+
+    def ai(self):
+        """AI client when a key is set, else None (keyword search only)."""
+        if not self._ai_made:
+            self._ai_made = True
+            if any(self.s.keys.values()):
+                from .ai import AIClient
+                self._ai = AIClient(self.s)
+        return self._ai
+
+    def start_indexer(self, every: float = 300):
+        """Keep the search index current: new notes are added and embedded every few minutes."""
+        if self.index_thread and self.index_thread.is_alive():
+            return
+
+        def loop():
+
+            while True:
+                try:
+                    st = self.index().update(self.ai())
+                    if st.get("added") or st.get("changed") or st.get("embedded"):
+                        print(f"index: {st['notes']} notes, +{st['added']} new, {st['changed']} changed, "
+                              f"{st['embedded']} parts embedded", flush=True)
+                except Exception:  # noqa: BLE001
+                    log.exception("index update failed")
+                if self._indexer_stop.wait(every):
+                    return
+
+        self._indexer_stop = threading.Event()
+        self.index_thread = threading.Thread(target=loop, name="summary-hub-indexer", daemon=True)
+        self.index_thread.start()
 
     @property
     def running(self) -> bool:
@@ -93,7 +135,7 @@ form.inline{display:inline}pre.note{white-space:pre-wrap;word-wrap:break-word;fo
 a{color:var(--accent)}
 </style></head><body>
 {% if nav %}<header><b>Summary-Hub</b>
-{% for href, label in [("/", "Queue"), ("/add", "Add"), ("/library", "Library"), ("/skills", "Skills"), ("/cleanup", "Cleanup"), ("/settings", "Settings")] %}
+{% for href, label in [("/", "Queue"), ("/add", "Add"), ("/search", "Search"), ("/library", "Library"), ("/merge", "Merge"), ("/flashcards", "Flashcards"), ("/skills", "Skills"), ("/cleanup", "Cleanup"), ("/settings", "Settings")] %}
 <a href="{{ href }}" class="{{ 'on' if active == href else '' }}">{{ label }}</a>{% endfor %}
 <form class="inline" method="post" action="/logout" style="margin-left:auto"><button class="plain">Log out</button></form>
 </header>{% endif %}
@@ -151,7 +193,47 @@ Markdown and text files are treated as books only when "Book" is ticked.</p>
 {% if entries is not none %}<table>{% for e in entries %}<tr><td>{{ "📁" if e.dir else "📄" }}
 <a href="/library?path={{ e.rel|urlq }}">{{ e.name }}</a></td><td class="muted">{{ e.info }}</td></tr>{% endfor %}
 {% if not entries %}<tr><td class="muted">empty</td></tr>{% endif %}</table>
-{% else %}<pre class="note">{{ text }}</pre>{% endif %}</div>{% endblock %}""",
+{% else %}<pre class="note">{{ text }}</pre>{% endif %}
+{% if obsidian_on and crumbs|length > 1 %}<form method="post" action="/obsidian" style="margin-top:14px">
+<input type="hidden" name="path" value="{{ crumbs[-1][1] }}">
+{% if in_vault %}<input type="hidden" name="action" value="remove"><span class="muted">Chosen for Obsidian.</span> <button class="plain">Stop copying to Obsidian</button>
+{% else %}<input type="hidden" name="action" value="add"><button>Copy {{ "this folder" if entries is not none else "this note" }} to Obsidian</button>{% endif %}
+</form>{% endif %}</div>{% endblock %}""",
+    "search.html": """{% extends "base.html" %}{% block body %}<div class="card"><h1>Search the library</h1>
+<form method="get" action="/search"><input name="q" value="{{ q }}" placeholder="what did that reel say about drywall patches?" style="width:70%" autofocus>
+<select name="kind"><option value="">all</option>{% for k in ["video", "course", "book", "skill"] %}<option value="{{ k }}" {{ "selected" if kind == k else "" }}>{{ k }}</option>{% endfor %}</select>
+<button>Search</button></form>
+<p class="muted">{{ stats.notes }} notes, {{ stats.embedded }}/{{ stats.chunks }} parts with meaning search ({{ stats.model }}).</p></div>
+{% if q %}<div class="card"><form method="post" action="/ask"><input type="hidden" name="q" value="{{ q }}">
+<button>Ask: answer from these notes</button> <span class="muted">uses the writer model; counts toward the daily budget</span></form></div>{% endif %}
+{% if answer %}<div class="card"><h2>Answer</h2><pre class="note">{{ answer.answer }}</pre>
+{% if answer.sources %}<p><b>Sources</b></p><ol>{% for src in answer.sources %}<li><a href="/library?path={{ src.path|urlq }}">{{ src.title }}</a>{% if src.heading %} <span class="muted">&gt; {{ src.heading }}</span>{% endif %}</li>{% endfor %}</ol>{% endif %}
+{% if answer.model %}<p class="muted">{{ answer.model }}, ${{ "%.4f"|format(answer.usd or 0) }}</p>{% endif %}</div>{% endif %}
+{% if hits is not none %}<div class="card"><table>{% for h in hits %}<tr><td><span class="muted">{{ h.kind }}</span></td>
+<td><a href="/library?path={{ h.path|urlq }}">{{ h.title }}</a>{% if h.heading %} <span class="muted">&gt; {{ h.heading }}</span>{% endif %}<br>
+<span class="muted">{{ h.snippet }}</span></td></tr>{% endfor %}
+{% if not hits %}<tr><td class="muted">no matches</td></tr>{% endif %}</table></div>{% endif %}{% endblock %}""",
+    "merge.html": """{% extends "base.html" %}{% block body %}<div class="card"><h1>Merge similar videos</h1>
+<p class="muted">Notes that say nearly the same thing. A merge writes one best-version note in <code>merged/</code> and links all of them;
+the originals stay. It uses the writer model and counts toward the daily budget.</p>
+<form class="inline" method="post" action="/merge/scan"><button>Look for similar notes</button></form>
+ <span class="muted">{{ stats.pending }} waiting</span></div>
+{% for p in props %}<div class="card"><b>#{{ p.id }}</b> <span class="muted">similarity {{ "%.2f"|format(p.sim) }} · {{ p.status }}</span>
+<ul>{% for rel, title in p.titles %}<li><a href="/library?path={{ rel|urlq }}">{{ title }}</a></li>{% endfor %}</ul>
+{% if p.status == "pending" %}<form class="inline" method="post" action="/merge/{{ p.id }}/apply"><button>Merge these</button></form>
+<form class="inline" method="post" action="/merge/{{ p.id }}/dismiss"><button class="plain">Not the same</button></form>
+{% elif p.merged_path %}<a href="/library?path={{ p.merged_path|urlq }}">Open the merged note</a>{% endif %}</div>{% endfor %}
+{% if not props %}<div class="card muted">no proposals yet</div>{% endif %}{% endblock %}""",
+    "flashcards.html": """{% extends "base.html" %}{% block body %}<div class="card"><h1>Flashcards</h1>
+<p class="muted">Question and answer cards from course and book notes. Files go to <code>flashcards/&lt;name&gt;/</code> in the library:
+an Anki import file (.tsv), a .csv, and a Markdown file for Obsidian. Making cards uses the writer model (counts toward the daily budget);
+notes that did not change are not asked again.</p>
+<table><tr><th>Name</th><th>Kind</th><th>Notes</th><th>Cards</th><th></th></tr>
+{% for c in rows %}<tr><td>{{ c.name }}</td><td>{{ c.kind }}</td><td>{{ c.notes }}</td><td>{{ c.cards }}</td><td>
+<form class="inline" method="post" action="/flashcards/make"><input type="hidden" name="target" value="{{ c.name }}"><button>{{ "Update" if c.cards else "Make cards" }}</button></form>
+{% if c.cards %}<a href="/flashcards/download?name={{ c.name|urlq }}&fmt=tsv">Anki .tsv</a> · <a href="/flashcards/download?name={{ c.name|urlq }}&fmt=csv">.csv</a>
+· <a href="/library?path=flashcards/{{ c.name|urlq }}">Markdown</a>{% endif %}</td></tr>{% endfor %}
+{% if not rows %}<tr><td class="muted" colspan="5">no courses or books yet</td></tr>{% endif %}</table></div>{% endblock %}""",
     "skills.html": """{% extends "base.html" %}{% block body %}<div class="card"><h1>Skill drafts</h1>
 <p class="muted">{% if skills_dir %}Approve copies a draft into <code>{{ skills_dir }}</code> and adds it to INDEX.md.
 {% else %}No skill library is mounted here, so approve from Windows: <code>summary-hub skill approve &lt;name&gt; --to "D:\\AI Skills"</code>
@@ -198,7 +280,8 @@ def page(template: str, request: Request, status: int = 200, **ctx) -> HTMLRespo
 
 
 def back(path: str, msg: str = "") -> RedirectResponse:
-    return RedirectResponse(path + (f"?msg={quote(msg)}" if msg else ""), status_code=303)
+    sep = "&" if "?" in path else "?"
+    return RedirectResponse(path + (f"{sep}msg={quote(msg)}" if msg else ""), status_code=303)
 
 
 # -- app -----------------------------------------------------------------------
@@ -215,8 +298,12 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
                   f"{auth.setup_code} to choose the password for user {USER}", flush=True)
         if start_worker and os.environ.get("SUMMARY_HUB_START_PAUSED") != "1":
             control.start()
+        if start_worker:
+            control.start_indexer(float(os.environ.get("SUMMARY_HUB_INDEX_EVERY", "300")))
         yield
         control.stop(wait=5)
+        if control.index_thread:
+            control._indexer_stop.set()
 
     app = FastAPI(title="Summary-Hub", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None,
                   openapi_url=None)
@@ -423,12 +510,174 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
                 info = "" if p.is_dir() else f"{p.stat().st_size / 1024:.1f} KB"
                 entries.append({"name": p.name, "rel": p.relative_to(root).as_posix(), "dir": p.is_dir(),
                                 "info": info})
-            return page("library.html", request, title="Library", crumbs=crumbs, entries=entries)
+            return page("library.html", request, title="Library", crumbs=crumbs, entries=entries,
+                        **obsidian_ctx(rel))
         if target.suffix.lower() not in (".md", ".txt", ".json"):
             return page("library.html", request, 415, title="Library", crumbs=crumbs, entries=None,
                         text="(this file type is not shown here)")
         text = target.read_text(encoding="utf-8", errors="replace")[:400_000]
-        return page("library.html", request, title=target.stem, crumbs=crumbs, entries=None, text=text)
+        return page("library.html", request, title=target.stem, crumbs=crumbs, entries=None, text=text,
+                    **obsidian_ctx(rel))
+
+    def obsidian_ctx(rel: str) -> dict:
+        if not s.obsidian_dir:
+            return {"obsidian_on": False}
+        from . import obsidian
+        cat = Catalog(s.catalog_path)
+        try:
+            return {"obsidian_on": True, "in_vault": obsidian.is_included(cat, rel)}
+        finally:
+            cat.close()
+
+    @app.post("/obsidian")
+    def obsidian_choose(path: str = Form(...), action: str = Form(...)):
+        from . import obsidian
+        if not s.obsidian_dir:
+            return back("/library", "Obsidian sync is off (SUMMARY_HUB_OBSIDIAN_DIR is not set)")
+        cat = Catalog(s.catalog_path)
+        try:
+            if action == "remove":
+                obsidian.exclude(cat, path)
+                return back(f"/library?path={quote(path)}", "no longer copied to Obsidian (files already in the vault stay)")
+            try:
+                rel = obsidian.include(s, cat, path)
+            except ValueError as e:
+                return back("/library", str(e))
+            rep = obsidian.sync(s, cat)
+        finally:
+            cat.close()
+        done = len(rep["copied"]) + len(rep["updated"])
+        skipped = len(rep["edited_in_vault"]) + len(rep["deleted_in_vault"]) + len(rep["not_ours"])
+        return back(f"/library?path={quote(rel)}", f"copied {done} note(s) to Obsidian; skipped {skipped}")
+
+    @app.get("/search")
+    def search_view(request: Request, q: str = "", kind: str = ""):
+        idx = control.index()
+        idx.update(min_interval=60)
+        hits = idx.search(q, ai=control.ai(), limit=25, kind=kind or None) if q.strip() else None
+        return page("search.html", request, title="Search", active="/search", q=q, kind=kind, hits=hits,
+                    stats=idx.counts(), answer=None)
+
+    @app.post("/ask")
+    def ask_view(request: Request, q: str = Form(...)):
+        from .search import ask
+        idx = control.index()
+        ai = control.ai()
+        if ai is None:
+            return back(f"/search?q={quote(q)}", "Ask needs an API key")
+        cat = Catalog(s.catalog_path)
+        try:
+            if cat.spent_today() >= s.daily_usd_max:
+                return back(f"/search?q={quote(q)}", "the daily budget is used up")
+            try:
+                answer = ask(idx, ai, q[:2000], catalog=cat)
+            except Exception as e:  # noqa: BLE001
+                return back(f"/search?q={quote(q)}", f"ask failed: {str(e)[:200]}")
+        finally:
+            cat.close()
+        hits = idx.search(q, ai=ai, limit=25)
+        return page("search.html", request, title="Ask", active="/search", q=q, kind="", hits=hits,
+                    stats=idx.counts(), answer=answer)
+
+    @app.get("/merge")
+    def merge_view(request: Request):
+        from . import merge
+        cat = Catalog(s.catalog_path)
+        try:
+            props = merge.proposals(cat)
+            for p in props:
+                p["titles"] = merge.titles(s, p)
+            props.sort(key=lambda p: (p["status"] != "pending", -p["id"]))
+            return page("merge.html", request, title="Merge", active="/merge", props=props[:100],
+                        stats={"pending": sum(1 for p in props if p["status"] == "pending")})
+        finally:
+            cat.close()
+
+    @app.post("/merge/scan")
+    def merge_scan():
+        from . import merge
+        idx = control.index()
+        idx.update(control.ai(), min_interval=30, embed_limit=500)
+        cat = Catalog(s.catalog_path)
+        try:
+            try:
+                rep = merge.scan(idx, cat)
+            except merge.MergeError as e:
+                return back("/merge", str(e))
+        finally:
+            cat.close()
+        return back("/merge", f"{rep['notes']} notes checked; {rep['added']} new proposal(s)")
+
+    @app.post("/merge/{pid}/apply")
+    def merge_apply(pid: int):
+        from . import merge
+        ai = control.ai()
+        if ai is None:
+            return back("/merge", "Merging needs an API key")
+        cat = Catalog(s.catalog_path)
+        try:
+            try:
+                path = merge.apply(s, ai, cat, pid)
+            except merge.MergeError as e:
+                return back("/merge", str(e))
+            except Exception as e:  # noqa: BLE001
+                return back("/merge", f"merge failed: {str(e)[:200]}")
+        finally:
+            cat.close()
+        return back(f"/library?path={quote(path.relative_to(s.library_dir).as_posix())}", "merged; the originals are unchanged")
+
+    @app.post("/merge/{pid}/dismiss")
+    def merge_dismiss(pid: int):
+        from . import merge
+        cat = Catalog(s.catalog_path)
+        try:
+            merge.dismiss(cat, pid)
+        finally:
+            cat.close()
+        return back("/merge", "dismissed; it will not be proposed again")
+
+    @app.get("/flashcards")
+    def flashcards_view(request: Request):
+        from . import flashcards
+        cat = Catalog(s.catalog_path)
+        try:
+            return page("flashcards.html", request, title="Flashcards", active="/flashcards",
+                        rows=flashcards.summary(s, cat))
+        finally:
+            cat.close()
+
+    @app.post("/flashcards/make")
+    def flashcards_make(target: str = Form(...)):
+        from . import flashcards
+        ai = control.ai()
+        if ai is None:
+            return back("/flashcards", "Making cards needs an API key")
+        cat = Catalog(s.catalog_path)
+        try:
+            try:
+                rep = flashcards.make(s, ai, cat, target)
+            except flashcards.CardError as e:
+                return back("/flashcards", str(e))
+            except Exception as e:  # noqa: BLE001
+                return back("/flashcards", f"failed: {str(e)[:200]}")
+        finally:
+            cat.close()
+        msg = f"{rep['cards']} cards for {rep['label']} (${rep['usd']:.4f})"
+        if rep["stopped_by_budget"]:
+            msg += "; stopped at the daily budget"
+        return back("/flashcards", msg)
+
+    @app.get("/flashcards/download")
+    def flashcards_download(name: str, fmt: str = "tsv"):
+        from . import flashcards, library
+        if fmt not in ("tsv", "csv"):
+            return PlainTextResponse("bad format", status_code=400)
+        folder = s.library_dir / "flashcards" / library.safe_name(name, 80)
+        path = folder / (library.safe_name(f"{name} (Anki)" if fmt == "tsv" else name, 120).replace(" .", ".") + f".{fmt}")
+        if not path.is_file() or path.resolve().parent != folder.resolve():
+            return PlainTextResponse("no cards yet", status_code=404)
+        return Response(path.read_bytes(), media_type="text/tab-separated-values" if fmt == "tsv" else "text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="{quote(path.name)}"'})
 
     @app.get("/skills")
     def skills_list(request: Request):

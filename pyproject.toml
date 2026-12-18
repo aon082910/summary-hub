@@ -12,11 +12,13 @@ dependencies = [
   "uvicorn>=0.30",
   "jinja2>=3.1",
   "python-multipart>=0.0.9",
+  "numpy>=1.26",       # meaning search (vector math for the note index)
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]   # the web tests also use httpx, already a dependency
 local = ["faster-whisper>=1.1"]   # offline speech to text fallback
+mcp = ["mcp>=2.3,<3"]             # `summary-hub mcp`: library tools for Claude
 
 [project.scripts]
 summary-hub = "summary_hub.cli:main"

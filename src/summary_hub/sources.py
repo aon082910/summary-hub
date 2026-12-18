@@ -24,6 +24,7 @@ class SourceItem:
     duration: float = 0.0
     description: str = ""
     captions: str = ""           # plain text from subtitles, when found
+    cues: list = field(default_factory=list)   # [(start seconds, text)] from the same subtitles
     downloaded: bool = False     # True when Summary-Hub made the file (eligible for cleanup)
     extra: dict = field(default_factory=dict)
 
@@ -51,15 +52,17 @@ def local_item(path: Path) -> SourceItem:
         raise FileNotFoundError(path)
     title = re.sub(r"[_]+", " ", path.stem).strip()
     mtime = date.fromtimestamp(path.stat().st_mtime).isoformat()
-    captions = ""
+    captions, cues = "", []
     for ext in CAPTION_EXT:   # course downloads often ship "lesson.srt" next to "lesson.mp4"
         for cand in path.parent.glob(f"{glob_escape(path.stem)}*{ext}"):
-            captions = vtt_to_text(cand.read_text(encoding="utf-8", errors="replace"))
+            raw = cand.read_text(encoding="utf-8", errors="replace")
+            captions = vtt_to_text(raw)
             if captions:
+                cues = parse_cues(raw)
                 break
         if captions:
             break
-    return SourceItem(path=path, title=title, platform="local", published=mtime, captions=captions)
+    return SourceItem(path=path, title=title, platform="local", published=mtime, captions=captions, cues=cues)
 
 
 def glob_escape(s: str) -> str:
@@ -91,6 +94,49 @@ def vtt_to_text(vtt: str) -> str:
         line = _VTT_TAG.sub("", line).strip()
         if line and (not out or out[-1] != line):
             out.append(line)
+    return " ".join(out)
+
+
+_CUE_TIME = re.compile(r"^(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})\s*-->")
+
+
+def parse_cues(vtt: str) -> list[tuple[float, str]]:
+    """[(start seconds, line)] from WebVTT/SRT, with the same clean-up as vtt_to_text."""
+    out: list[tuple[float, str]] = []
+    now = 0.0
+    for line in vtt.splitlines():
+        line = line.strip()
+        m = _CUE_TIME.match(line)
+        if m:
+            now = int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+            continue
+        if not line or line == "WEBVTT" or line.isdigit() or line.startswith(("Kind:", "Language:", "NOTE")):
+            continue
+        line = _VTT_TAG.sub("", line).strip()
+        if line and (not out or out[-1][1] != line):
+            out.append((float(now), line))
+    return out
+
+
+def clock(seconds: float) -> str:
+    s = int(seconds or 0)
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60:02d}:{s % 60:02d}"
+
+
+def marker_gap(duration: float) -> float:
+    """Seconds between [MM:SS] markers: about 15 markers per video, but 5 to 20 seconds apart."""
+    return min(20.0, max(5.0, (duration or 300.0) / 15))
+
+
+def timed_text(cues: list[tuple[float, str]], every: float | None = None, duration: float = 0.0) -> str:
+    """Captions with a [MM:SS] marker about every `every` seconds, for the writer to cite."""
+    every = every or marker_gap(duration)
+    out, last = [], None
+    for t, line in cues:
+        if last is None or t - last >= every:
+            out.append(f"[{clock(t)}]")
+            last = t
+        out.append(line)
     return " ".join(out)
 
 
@@ -137,6 +183,26 @@ def _ydl_opts(work: Path, subtitles: bool = True) -> dict:
     return opts
 
 
+def fetch_cues(url: str, work: Path) -> list[tuple[float, str]]:
+    """Timed captions of a URL without downloading the video (used when old notes are upgraded). [] if none."""
+    import yt_dlp
+
+    work.mkdir(parents=True, exist_ok=True)
+    opts = _ydl_opts(work)
+    opts["skip_download"] = True
+    opts.pop("format")
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.extract_info(url, download=True)
+    except yt_dlp.utils.DownloadError:
+        return []
+    for sub in sorted(work.glob("media.*.vtt")) + sorted(work.glob("media.*.srt")):
+        cues = parse_cues(sub.read_text(encoding="utf-8", errors="replace"))
+        if cues:
+            return cues
+    return []
+
+
 def download(url: str, work: Path) -> SourceItem:
     import yt_dlp  # imported here so tests and CLI help start fast
 
@@ -156,10 +222,12 @@ def download(url: str, work: Path) -> SourceItem:
     media = [p for p in work.glob("media.*") if p.suffix.lower() in MEDIA_EXT]
     if not media:
         raise RuntimeError("yt-dlp finished but no media file was found")
-    captions = ""
+    captions, cues = "", []
     for sub in sorted(work.glob("media.*.vtt")) + sorted(work.glob("media.*.srt")):
-        captions = vtt_to_text(sub.read_text(encoding="utf-8", errors="replace"))
+        raw = sub.read_text(encoding="utf-8", errors="replace")
+        captions = vtt_to_text(raw)
         if captions:
+            cues = parse_cues(raw)
             break
 
     up = info.get("upload_date") or ""
@@ -176,6 +244,7 @@ def download(url: str, work: Path) -> SourceItem:
         duration=float(info.get("duration") or 0.0),
         description=(info.get("description") or "")[:2000],
         captions=captions,
+        cues=cues,
         downloaded=True,
         extra={"id": info.get("id"), "extractor": extractor, "webpage_url": info.get("webpage_url")},
     )

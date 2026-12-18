@@ -114,6 +114,40 @@ class AIClient:
                 skip = res.index + 1
         raise AIError(f"tier '{tier}': no valid JSON ({'; '.join(errors)})")
 
+    # -- embeddings --------------------------------------------------------
+    def embed(self, texts: list[str], *, tier: str = "embed",
+              model: str | None = None) -> tuple[list[list[float]], str]:
+        """Embed texts with the first model in the tier that answers.
+
+        Vectors from different models cannot be compared, so callers that already
+        have an index pass `model` to use only that model.
+        """
+        attempts: list[str] = []
+        for ref in self._tier(tier):
+            if ref.endpoint == "local" or (model and ref.model != model):
+                continue
+            try:
+                r = self._http.post(self._url(ref, "/embeddings"), json={"model": ref.model, "input": texts},
+                                    headers=self._headers(ref), timeout=ref.timeout_s)
+            except httpx.HTTPError as e:
+                attempts.append(f"{ref.model}: {type(e).__name__}")
+                continue
+            if r.status_code != 200:
+                attempts.append(f"{ref.model}: HTTP {r.status_code}")
+                log.warning("embed %s HTTP %s %s", ref.model, r.status_code, r.text[:200])
+                continue
+            try:
+                data = sorted(r.json().get("data") or [], key=lambda d: d.get("index", 0))
+                vecs = [d["embedding"] for d in data]
+            except (ValueError, KeyError, TypeError):
+                attempts.append(f"{ref.model}: bad answer")
+                continue
+            if len(vecs) != len(texts):
+                attempts.append(f"{ref.model}: {len(vecs)} vectors for {len(texts)} texts")
+                continue
+            return vecs, ref.model
+        raise AIError(f"tier '{tier}': every model failed: {'; '.join(attempts) or 'no matching model'}")
+
     # -- speech to text --------------------------------------------------
     def transcribe(self, audio: bytes, filename: str = "audio.wav", language: str = "en",
                    tier: str = "stt") -> AIResult:

@@ -245,6 +245,243 @@ def cmd_cleanup(args) -> int:
     return 0
 
 
+def _index(s):
+    from .search import Index
+    return Index(s)
+
+
+def _ai_if_keys(s):
+    return AIClient(s) if any(s.keys.values()) else None
+
+
+def cmd_index(args) -> int:
+    s = load_settings()
+    idx = _index(s)
+    if args.rebuild_vectors:
+        idx.clear_vectors()
+        print("vectors cleared; they are made again now")
+    ai = None if args.no_embed else _ai_if_keys(s)
+    if ai is None and not args.no_embed:
+        print("no API key set: keyword index only (meaning search needs the embed tier)")
+    stats = idx.update(ai)
+    c = idx.counts()
+    print(f"notes {stats['notes']} (added {stats['added']}, changed {stats['changed']}, removed {stats['removed']}); "
+          f"embedded now {stats['embedded']}; vectors {c['embedded']}/{c['chunks']} chunks, model {c['model']}")
+    if stats["embed_error"]:
+        print("embedding error:", stats["embed_error"])
+    return 1 if stats["embed_error"] else 0
+
+
+def cmd_search(args) -> int:
+    s = load_settings()
+    idx = _index(s)
+    idx.update(min_interval=30)
+    hits = idx.search(" ".join(args.query), ai=_ai_if_keys(s), limit=args.limit, kind=args.kind)
+    if not hits:
+        print("no matches")
+    for i, h in enumerate(hits, 1):
+        sec = f" > {h.heading}" if h.heading else ""
+        print(f"{i:>2}. [{h.kind}] {h.title}{sec}\n    {h.path}\n    {h.snippet}")
+    return 0
+
+
+def cmd_ask(args) -> int:
+    from .search import ask
+    s = load_settings()
+    ai = _ai_if_keys(s)
+    if ai is None:
+        print("ask needs an API key (OMNIROUTE_API_KEY or AIHUB_API_KEY)")
+        return 2
+    idx = _index(s)
+    idx.update(ai, min_interval=30, embed_limit=500)
+    cat = Catalog(s.catalog_path)
+    try:
+        if cat.spent_today() >= s.daily_usd_max:
+            print(f"daily budget of ${s.daily_usd_max:.2f} is used up; try again tomorrow")
+            return 2
+        res = ask(idx, ai, " ".join(args.question), catalog=cat)
+    finally:
+        cat.close()
+    print(res["answer"])
+    if res["sources"]:
+        print("\nSources:")
+        for src in res["sources"]:
+            sec = f" > {src['heading']}" if src["heading"] else ""
+            print(f"  [{src['n']}] {src['title']}{sec}  ({src['path']})")
+    if res.get("model"):
+        print(f"\n({res['model']}, ${res.get('usd', 0):.4f})")
+    return 0
+
+
+def cmd_obsidian(args) -> int:
+    from . import obsidian
+    s = load_settings()
+    cat = Catalog(s.catalog_path)
+    try:
+        if args.action == "add":
+            for rel in args.paths:
+                print("chosen:", obsidian.include(s, cat, rel))
+        elif args.action == "remove":
+            for rel in args.paths:
+                print(("removed: " if obsidian.exclude(cat, rel) else "was not chosen: ") + rel)
+        elif args.action == "list":
+            chosen = obsidian.includes(cat)
+            print("\n".join(chosen) if chosen else "nothing chosen yet (obsidian add <note or folder>)")
+            print(f"vault folder: {s.obsidian_dir or 'not set (SUMMARY_HUB_OBSIDIAN_DIR)'}")
+        elif args.action == "recopy":
+            for rel in args.paths:
+                obsidian.forget_deleted(cat, rel.replace("\\", "/"))
+                print("will copy again on the next sync:", rel)
+        else:
+            rep = obsidian.sync(s, cat, dry_run=args.dry_run)
+            label = "would copy" if args.dry_run else "copied"
+            for key, title in (("copied", label), ("updated", "updated"), ("edited_in_vault", "kept your vault edits"),
+                               ("deleted_in_vault", "deleted in the vault, not copied again"),
+                               ("not_ours", "a different file already has this name in the vault, skipped")):
+                for rel in rep[key]:
+                    print(f"{title}: {rel}")
+            print(f"copied {len(rep['copied'])}, updated {len(rep['updated'])}, unchanged {len(rep['unchanged'])}, "
+                  f"skipped {len(rep['edited_in_vault']) + len(rep['deleted_in_vault']) + len(rep['not_ours'])}")
+    except ValueError as e:
+        print(e)
+        return 2
+    finally:
+        cat.close()
+    return 0
+
+
+def cmd_merge(args) -> int:
+    from . import merge
+    s = load_settings()
+    cat = Catalog(s.catalog_path)
+    ai = _ai_if_keys(s)
+    try:
+        if args.action == "scan":
+            idx = _index(s)
+            idx.update(ai, min_interval=30, embed_limit=500)
+            try:
+                rep = merge.scan(idx, cat, threshold=args.threshold)
+            except merge.MergeError as e:
+                print(e)
+                return 2
+            print(f"{rep['notes']} notes checked; {rep['added']} new proposal(s), {rep['pending']} waiting for you")
+            args.action = "list"
+        if args.action == "list":
+            for prop in merge.proposals(cat, None if args.all else "pending"):
+                print(f"#{prop['id']} [{prop['status']}] similarity {prop['sim']:.2f}")
+                for rel, title in merge.titles(s, prop):
+                    print(f"    {title}  ({rel})")
+                if prop["merged_path"]:
+                    print(f"    -> {prop['merged_path']}")
+            print("merge one with: summary-hub merge apply <id>   (or: merge review)")
+            return 0
+        if args.action == "dismiss":
+            for i in args.ids:
+                print(f"#{i}: " + ("dismissed" if merge.dismiss(cat, i) else "not pending"))
+            return 0
+        if ai is None:
+            print("merging needs an API key (OMNIROUTE_API_KEY or AIHUB_API_KEY)")
+            return 2
+        ids = args.ids
+        if args.action == "review":
+            ids = []
+            for prop in merge.proposals(cat, "pending"):
+                print(f"\n#{prop['id']} similarity {prop['sim']:.2f}")
+                for rel, title in merge.titles(s, prop):
+                    print(f"    {title}  ({rel})")
+                ans = input("Merge these into one best-version note? [y]es / [n]ot now / [d]ismiss / [q]uit: ").strip().lower()
+                if ans.startswith("q"):
+                    break
+                if ans.startswith("d"):
+                    merge.dismiss(cat, prop["id"])
+                elif ans.startswith("y"):
+                    ids.append(prop["id"])
+        rc = 0
+        for i in ids:
+            try:
+                print(f"#{i}: merged into {merge.apply(s, ai, cat, i)}")
+            except merge.MergeError as e:
+                print(f"#{i}: {e}")
+                rc = 1
+        return rc
+    finally:
+        cat.close()
+
+
+def cmd_flashcards(args) -> int:
+    from . import flashcards
+    s = load_settings()
+    cat = Catalog(s.catalog_path)
+    try:
+        if args.action == "list":
+            for c in flashcards.summary(s, cat):
+                print(f"{c['name']} [{c['kind']}]: {c['notes']} notes, {c['cards']} cards")
+            return 0
+        if not args.target:
+            print("give a course or book name, or a library folder or note")
+            return 2
+        try:
+            if args.action == "export":
+                label, rels = flashcards.targets(s, cat, args.target)
+                files = flashcards.export(s, cat, label, rels)
+                print("\n".join(files) if files else "no cards yet: run 'flashcards make' first")
+                return 0
+            ai = _ai_if_keys(s)
+            if ai is None:
+                print("making cards needs an API key (OMNIROUTE_API_KEY or AIHUB_API_KEY)")
+                return 2
+            rep = flashcards.make(s, ai, cat, args.target, per_note=args.per_note, force=args.force, limit=args.limit)
+        except flashcards.CardError as e:
+            print(e)
+            return 2
+        print(f"{rep['label']}: {rep['cards']} cards from {rep['notes']} notes "
+              f"({rep['made']} notes asked, {rep['reused']} reused), ${rep['usd']:.4f}")
+        if rep["stopped_by_budget"]:
+            print(f"stopped: daily budget of ${s.daily_usd_max:.2f} used up; run again tomorrow to finish")
+        for f in rep["failed"]:
+            print("failed:", f)
+        for f in rep["files"]:
+            print("wrote", f)
+        return 0
+    finally:
+        cat.close()
+
+
+def cmd_upgrade(args) -> int:
+    from . import upgrade
+    s = load_settings()
+    try:
+        plan = upgrade.plan(s, args.paths or None, force=args.force)
+    except ValueError as e:
+        print(e)
+        return 2
+    print(f"{len(plan['todo'])} note(s) to upgrade; {len(plan['current'])} already current, "
+          f"{len(plan['edited'])} edited by hand (never changed), {len(plan['skip'])} not video notes")
+    if not args.apply:
+        for rel in plan["todo"][:args.show]:
+            print("  ", rel)
+        print(f"about ${len(plan['todo']) * upgrade.EST_USD:.2f} of AI cost. Nothing changed; add --apply to upgrade "
+              f"(old copies go to {s.data_dir / 'note-backups'}).")
+        return 0
+    ai = _ai_if_keys(s)
+    if ai is None:
+        print("upgrading needs an API key (OMNIROUTE_API_KEY or AIHUB_API_KEY)")
+        return 2
+    cat = Catalog(s.catalog_path)
+    try:
+        rep = upgrade.run(s, ai, cat, args.paths or None, force=args.force, times=args.times, limit=args.limit)
+    finally:
+        cat.close()
+    for rel, kind, timed in rep["upgraded"]:
+        print(f"upgraded {rel}" + (f" [{kind}]" if kind else "") + (" [timed steps]" if timed else ""))
+    for f in rep["failed"]:
+        print("failed:", f)
+    if rep["stopped_by_budget"]:
+        print(f"stopped: daily budget of ${s.daily_usd_max:.2f} used up; run again tomorrow")
+    print(f"{len(rep['upgraded'])} upgraded, {len(rep['failed'])} failed, ${rep['usd']:.4f}")
+    return 1 if rep["failed"] else 0
+
+
 def cmd_serve(args) -> int:
     from . import web
     web.serve(host=args.host, port=args.port, workers=args.workers)
@@ -365,7 +602,61 @@ def main(argv: list[str] | None = None) -> int:
     ck = sub.add_parser("check", help="show settings and test the AI endpoints")
     ck.set_defaults(fn=cmd_check)
 
+    ix = sub.add_parser("index", help="update the search index (keyword + meaning) of the library")
+    ix.add_argument("--no-embed", action="store_true", help="keyword index only, no AI calls")
+    ix.add_argument("--rebuild-vectors", action="store_true", help="drop all vectors and embed again (after changing the embed model)")
+    ix.set_defaults(fn=cmd_index)
+
+    se = sub.add_parser("search", help="search the notes")
+    se.add_argument("query", nargs="+")
+    se.add_argument("--kind", choices=["video", "course", "book", "skill", "merged", "other"])
+    se.add_argument("--limit", type=int, default=10)
+    se.set_defaults(fn=cmd_search)
+
+    ak = sub.add_parser("ask", help="ask a question; the answer comes only from your notes, with sources")
+    ak.add_argument("question", nargs="+")
+    ak.set_defaults(fn=cmd_ask)
+
+    mc = sub.add_parser("mcp", help="MCP server on stdio for Claude (search_notes, get_note, browse, list_skills, get_skill)")
+    mc.set_defaults(fn=None)
+
+    mg = sub.add_parser("merge", help="find notes about the same video and merge them into one best-version note "
+                                      "(originals are kept; every merge needs your OK)")
+    mg.add_argument("action", choices=["scan", "list", "apply", "review", "dismiss"])
+    mg.add_argument("ids", nargs="*", type=int, help="proposal ids (apply, dismiss)")
+    mg.add_argument("--threshold", type=float, default=0.86, help="scan: how alike notes must be (0-1, default 0.86)")
+    mg.add_argument("--all", action="store_true", help="list: also merged and dismissed proposals")
+    mg.set_defaults(fn=cmd_merge)
+
+    fc = sub.add_parser("flashcards", help="Anki and Obsidian flashcards from course, book or other notes")
+    fc.add_argument("action", choices=["make", "export", "list"])
+    fc.add_argument("target", nargs="?", help="course or book name, or a folder or note in the library")
+    fc.add_argument("--per-note", type=int, default=6, help="most cards per note (default 6)")
+    fc.add_argument("--force", action="store_true", help="make the cards again for notes that already have them")
+    fc.add_argument("--limit", type=int, help="ask about at most this many notes in this run")
+    fc.set_defaults(fn=cmd_flashcards)
+
+    up = sub.add_parser("upgrade", help="add ingredients, tool lists, checklists and timed steps to older notes "
+                                        "(plan only unless --apply)")
+    up.add_argument("paths", nargs="*", help="notes or folders in the library (default: all videos)")
+    up.add_argument("--apply", action="store_true", help="really rewrite the notes (old copies are kept)")
+    up.add_argument("--force", action="store_true", help="also redo notes that are already upgraded")
+    up.add_argument("--times", action="store_true", help="fetch captions again so steps get clip times (YouTube etc.)")
+    up.add_argument("--limit", type=int, help="upgrade at most this many notes")
+    up.add_argument("--show", type=int, default=20, help="notes listed in the plan")
+    up.set_defaults(fn=cmd_upgrade)
+
+    ob = sub.add_parser("obsidian", help="copy chosen notes into an Obsidian vault folder (SUMMARY_HUB_OBSIDIAN_DIR)")
+    ob.add_argument("action", choices=["add", "remove", "list", "sync", "recopy"])
+    ob.add_argument("paths", nargs="*", help="notes or folders, relative to the library (add, remove, recopy)")
+    ob.add_argument("--dry-run", action="store_true", help="sync: only show what would be copied")
+    ob.set_defaults(fn=cmd_obsidian)
+
     args = p.parse_args(argv)
+    if args.cmd == "mcp":
+        # stdout is the MCP channel: no redirect, logs go to stderr
+        from .mcp_server import run
+        return run()
     # Everything goes to stdout: the `uc run` key wrapper treats any stderr text as a failure.
     sys.stderr = sys.stdout
     logging.basicConfig(stream=sys.stdout, level=logging.INFO if args.verbose else logging.WARNING,

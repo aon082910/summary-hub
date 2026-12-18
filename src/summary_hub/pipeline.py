@@ -56,8 +56,13 @@ def write_note(ai: AIClient, s: Settings, item: sources.SourceItem, analysis: di
     meta = {"title": item.title, "platform": item.platform, "creator": item.creator,
             "published": item.published, "duration_seconds": round(item.duration),
             "description": item.description[:800]}
+    if item.cues and "transcript" in analysis:      # the writer cites times from the [MM:SS] markers
+        analysis = {**analysis, "transcript": sources.timed_text(item.cues, duration=item.duration)}
+    timed = bool(item.cues) or "sections" in analysis or any(
+        isinstance(v, str) and "[" in v for v in analysis.get("visual_steps") or [])
     prompt = prompts.WRITE.format(meta=json.dumps(meta, ensure_ascii=False, indent=1),
                                   analysis=json.dumps(analysis, ensure_ascii=False, indent=1)[:60000],
+                                  timing=prompts.TIMING_RULES if timed else "",
                                   topics=", ".join(s.topics), nonce=nonce(),
                                   existing=", ".join(library.existing_subtopics(s.library_dir)) or "(none yet)")
     data, res = ai.chat_json("writer", [{"role": "user", "content": prompt}])
@@ -144,10 +149,28 @@ def analyze_text(ai: AIClient, s: Settings, text: str, spend: Spend, what: str) 
     return {"sections": out}
 
 
+def pieces_from_cues(cues: list[tuple[float, str]]) -> list[tuple[float, str]]:
+    """Caption lines grouped into ~SECTION_CHARS pieces that start at their real time."""
+    pieces, start, cur = [], 0.0, ""
+    for t, line in cues:
+        if cur and len(cur) + len(line) > SECTION_CHARS:
+            pieces.append((start, cur))
+            cur, start = "", t
+        if not cur:
+            start = t
+        cur += (" " if cur else "") + line
+    if cur:
+        pieces.append((start, cur))
+    return pieces
+
+
 def summarize_sections(ai: AIClient, s: Settings, parts: list[tuple[float, str]], duration: float,
-                       spend: Spend) -> list[dict]:
+                       spend: Spend, cues: list[tuple[float, str]] | None = None) -> list[dict]:
     """Split a long transcript into ~SECTION_CHARS pieces and summarize each."""
     pieces: list[tuple[float, str]] = []
+    if cues:
+        pieces = pieces_from_cues(cues)
+        parts = []
     for start, text in parts:
         step = max(1, len(text) // SECTION_CHARS + 1)
         size = len(text) // step + 1
@@ -187,7 +210,7 @@ def analyze_long(ai: AIClient, s: Settings, item: sources.SourceItem, info: medi
             analysis["frames"] = notes
             used.append(vm)
     if len(transcript) > SECTION_CHARS * 1.5:
-        analysis["sections"] = summarize_sections(ai, s, parts, item.duration, spend)
+        analysis["sections"] = summarize_sections(ai, s, parts, item.duration, spend, cues=item.cues)
     else:
         analysis["transcript"] = transcript
     return analysis, transcript, used

@@ -33,6 +33,8 @@ Downloaded media stays in `<processing>/_work/item-N/` until you approve deletin
 | `SUMMARY_HUB_PORT`, `SUMMARY_HUB_WORKERS` | Web UI port (default 20170) and workers for `serve` (default 2) |
 | `SUMMARY_HUB_START_PAUSED` | `1` starts `serve` with the workers paused |
 | `SUMMARY_HUB_MAX_UPLOAD_MB` | Largest web upload (default 4096) |
+| `SUMMARY_HUB_INDEX_EVERY` | Seconds between search index updates in `serve` (default 300) |
+| `SUMMARY_HUB_OBSIDIAN_DIR` | Vault folder that `obsidian sync` copies chosen notes into |
 
 ## Commands
 
@@ -62,6 +64,14 @@ summary-hub skill approve <name> --to "D:\AI Skills" # copy a reviewed draft int
 summary-hub status                                  # recent items, courses, queue, spend today
 summary-hub serve                                   # web UI on port 20170 plus the queue workers
 summary-hub reset-password                          # forget the web password (new setup code on next start)
+summary-hub index                                   # update the search index (keyword + meaning)
+summary-hub search <words> [--kind video|course|book|skill]
+summary-hub ask <question>                          # answer only from your notes, with numbered sources
+summary-hub mcp                                     # MCP server on stdio for Claude (needs the [mcp] extra)
+summary-hub obsidian add|remove|list|sync|recopy    # copy chosen notes into the vault folder
+summary-hub merge scan|list|apply <id>|review|dismiss <id>   # merge near-duplicate notes (you confirm each one)
+summary-hub flashcards make|export|list <course, book, folder or note>   # Anki and Obsidian flashcards
+summary-hub upgrade [paths] [--apply] [--force] [--times]   # add recipe cards, checklists and clip times to older notes
 summary-hub cleanup                                 # list downloaded media waiting for deletion
 summary-hub cleanup --approve 3 4 | all             # delete after you approve
 ```
@@ -117,6 +127,45 @@ Drop a book into `Processing/books/`, or run `book add <file>`. Formats: EPUB, P
 3. Download the zip and run `summary-hub import-facebook <zip> --dry-run`, then again with `--run`.
 
 Public reels and page videos work without a login. Group posts and private videos need a Facebook `cookies.txt` (`SUMMARY_HUB_COOKIES`). Export it yourself with a cookies.txt browser extension and keep it outside the repo.
+
+## Search, Ask and the MCP server
+
+- **Index:** every note is cut into parts at its `##` headings. Each part goes into a keyword index (SQLite FTS5) and gets a meaning vector from the `embed` tier (Mistral embed, free). The index is a cache in `<data>/search.db`; deleting it is safe. `serve` updates it every 5 minutes; the CLI updates it before each search.
+- **Search** (web page Search, or `summary-hub search`) ranks parts by keywords and by meaning together and shows the best part of each note.
+- **Ask** (button on the Search page, or `summary-hub ask`) sends the best 8 parts to the writer model. The answer uses only those notes and cites them as [1], [2] ... Each question costs about $0.001 and counts toward the daily budget.
+- An index keeps the embedding model that made it, so vectors from different models are never mixed. After changing the `embed` tier, run `summary-hub index --rebuild-vectors`.
+- **MCP server:** `summary-hub mcp` gives any Claude session these read-only tools: `search_notes`, `get_note` (transcript left out unless asked), `browse`, `list_skills` and `get_skill`. It needs no API key: without one, search is keyword only. Install with `pip install -e ".[mcp]"`. Example `.mcp.json` entry on Windows:
+
+```json
+{
+  "mcpServers": {
+    "summary-hub": {
+      "command": "D:\\AI Projects\\AoN-Unraid-Apps\\Summary-Hub\\.venv\\Scripts\\summary-hub.exe",
+      "args": ["mcp"],
+      "env": {
+        "SUMMARY_HUB_LIBRARY": "\\\\aon-server.local\\AI\\Summary-Hub\\Finished",
+        "SUMMARY_HUB_DATA": "D:\\AI Projects\\AoN-Unraid-Apps\\Summary-Hub\\data"
+      }
+    }
+  }
+}
+```
+
+## Obsidian
+
+Set `SUMMARY_HUB_OBSIDIAN_DIR` to a folder in the vault. Choose notes or folders with `summary-hub obsidian add <path>` or the "Copy to Obsidian" button on a note or folder in the web UI (shown only when the folder is set, so in practice when `serve` runs on Windows). `obsidian sync` then copies them to the same path under the vault folder.
+- It never deletes anything in the vault.
+- A note you edited in the vault is never overwritten. A note you deleted in the vault is not copied again (`obsidian recopy <path>` brings it back).
+- A vault file with the same name that Summary-Hub did not write is left alone.
+
+## Better notes
+
+- **Recipe cards and repair checklists.** The writer decides from the video. A cooking video gets `## Ingredients` (with amounts) and `## Method`; a repair or how-to video gets `## Tools and materials` and a `## Checklist` of `- [ ]` items next to the usual `## Steps`. The frontmatter has `note_type: recipe` or `howto`. All the old sections stay.
+- **Clip timestamps.** When a video has captions, steps and key points start with a time, and the time is a link: YouTube (`&t=65s`) opens the video at that moment; Vimeo and Facebook watch/video pages get a `t=` link too, which works where the site supports it (not checked in a browser). Other sites and local files show the time as `01:05`. Chapters of long videos link the same way. The writer is told never to invent a time, and a step with no known time has none.
+- **Merge similar videos.** `summary-hub merge scan` (or the Merge page) groups notes whose meaning is close (default `--threshold 0.86`; lower finds more, with more wrong matches). Nothing is written until you confirm: `merge apply <id>`, `merge review` (asks for each group) or the "Merge these" button. The best-version note goes to `merged/<Topic>/`, with a Sources list (`[[note]]` links and the video URLs) and a "How the notes differ" list. The originals are never changed or deleted. "Not the same" (`merge dismiss`) means the group is not proposed again.
+- **Flashcards.** `summary-hub flashcards make "<course or book name>"` (or a library folder or note, or the Flashcards page) asks the writer model for up to 6 cards per note and writes, in `flashcards/<name>/`: an Anki file (`.tsv`; in Anki use File > Import), a `.csv`, and a Markdown file with `question::answer` lines for the Obsidian Spaced Repetition plugin. Cards are kept per note; a note that did not change is not asked again (`--force` redoes it). A Markdown file you edited is never overwritten; a new `(new)` file is written next to it.
+- **Upgrade older notes.** `summary-hub upgrade` only lists what it would do and the rough cost. `--apply` rewrites the notes (one writer call each); `--times` also fetches the captions again so steps get clip times (YouTube and similar; a 429 from the site just means no times). A copy of every old note goes to `<data>/note-backups/`. Notes you edited by hand (the file is newer than its `processed` time) are never changed, and notes already upgraded are skipped unless `--force`.
+- Every AI call here counts toward the daily budget (`Catalog.add_spend`) and stops when it is used up.
 
 ## Windows (development)
 
