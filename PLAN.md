@@ -369,10 +369,10 @@ Notes and skills from purchased courses and books are for Joseph's own use. Do n
 - arm64 image builds with buildx (QEMU).
 
 ### P5 open items
-- Not published yet (needs Joseph's OK):
-  - GitHub repo `aon082910/summary-hub` (the repo has no commits yet);
-  - Docker Hub `allornothing/summary-hub` multi-arch push;
-  - template + icon in `aon082910/AoN-Unraid-Apps/Summary-Hub/`.
-- No icon yet, and no LICENSE file (the template says MIT like the other apps).
+- Published 2026-12-18 with Joseph's OK:
+  - GitHub repo `aon082910/summary-hub` (public, MIT, tag `v0.1.0`);
+  - Docker Hub `allornothing/summary-hub:latest` and `:0.1.0` (amd64 and arm64);
+  - template, icon and README row in `aon082910/AoN-Unraid-Apps/Summary-Hub/`.
+- No CI yet. Image pushes are done by hand with `docker buildx build --platform linux/amd64,linux/arm64 --push`.
 - Not tested on real Unraid: PUID 99 file ownership on the share, and `.local` resolution (the template uses the IP).
 - Dev container, image and volume stay until the project ends (P6).
