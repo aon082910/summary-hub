@@ -47,6 +47,7 @@ class Settings:
     obsidian_dir: Path | None = None     # vault folder for `obsidian sync` (SUMMARY_HUB_OBSIDIAN_DIR)
     automation: bool = True              # `serve` runs channel checks, ideas and the digest (SUMMARY_HUB_AUTOMATION=0 stops it)
     watch_every_hours: float = 6.0       # SUMMARY_HUB_WATCH_EVERY
+    mcp_token: str = ""                  # SUMMARY_HUB_MCP_TOKEN: turns on the /mcp endpoint (bearer token, at least 24 characters)
     sophub_url: str = ""                 # SUMMARY_HUB_SOPHUB_URL, e.g. http://aon-server.local:8080
     sophub_token: str = ""               # SUMMARY_HUB_SOPHUB_TOKEN (SOP-Hub login token Joseph pastes in; never logged)
     sophub_workspace: str = ""           # SUMMARY_HUB_SOPHUB_WORKSPACE (name or id; empty = the only one)
@@ -106,6 +107,7 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         automation=env.get("SUMMARY_HUB_AUTOMATION", "1") != "0",
         watch_every_hours=float(env.get("SUMMARY_HUB_WATCH_EVERY") or 6),
         digest_hour=int(env.get("SUMMARY_HUB_DIGEST_HOUR") or 7),
+        mcp_token=(env.get("SUMMARY_HUB_MCP_TOKEN") or "").strip(),
         sophub_url=(env.get("SUMMARY_HUB_SOPHUB_URL") or "").strip().rstrip("/"),
         sophub_token=(env.get("SUMMARY_HUB_SOPHUB_TOKEN") or "").strip(),
         sophub_workspace=(env.get("SUMMARY_HUB_SOPHUB_WORKSPACE") or "").strip(),

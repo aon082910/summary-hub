@@ -108,6 +108,21 @@ def build(s: Settings | None = None):
     return server
 
 
+MIN_TOKEN = 24
+
+
+def http_app(s: Settings, server=None):
+    """ASGI app for the MCP tools over HTTP at /mcp (stateless, plain JSON answers). The web server
+    checks the bearer token before a request gets here. Returns (asgi app, server)."""
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    server = server or build(s)
+    # The token is the protection; the host-name allow list of the SDK would refuse aon-server.local.
+    app = server.streamable_http_app(streamable_http_path="/mcp", stateless_http=True, json_response=True,
+                                     transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
+    return app, server
+
+
 def run() -> int:
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     build().run("stdio")

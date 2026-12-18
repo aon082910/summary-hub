@@ -24,7 +24,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN pip install . \
+RUN pip install ".[mcp]" \
  && if [ "$WITH_LOCAL_STT" = "1" ]; then pip install ".[local]"; fi \
  && summary-hub --version
 

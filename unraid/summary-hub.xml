@@ -35,6 +35,9 @@ First login: user aon0829. Open the web UI from your local network and enter the
   <Requires>An OpenAI-compatible AI endpoint (OmniRoute and/or AI-Hub) with an API key. Internet access to download videos.</Requires>
   <Date>2026-12-19</Date>
   <Changes>
+### 0.5.0
+Optional MCP address on the web port (`/mcp`, bearer token) so Claude on any machine can search and read your library.
+
 ### 0.4.1
 Notes open as formatted Markdown in the web UI, with clickable clip time links (the raw text is one click away).
 
@@ -77,6 +80,7 @@ Videos, courses and books to Markdown notes and Claude skills, using your own AI
   <Config Name="Automation on" Target="SUMMARY_HUB_AUTOMATION" Default="1" Mode="" Description="0 = no automatic channel checks, business-ideas scan or morning digest" Type="Variable" Display="advanced" Required="false" Mask="false">1</Config>
   <Config Name="Channel check every (hours)" Target="SUMMARY_HUB_WATCH_EVERY" Default="6" Mode="" Description="How often watched YouTube channels are checked for new videos" Type="Variable" Display="advanced" Required="false" Mask="false">6</Config>
   <Config Name="Morning digest hour" Target="SUMMARY_HUB_DIGEST_HOUR" Default="7" Mode="" Description="Hour of the day (0-23, uses the TZ setting) for the morning digest note and the business-ideas scan; -1 = off" Type="Variable" Display="advanced" Required="false" Mask="false">7</Config>
+  <Config Name="MCP token" Target="SUMMARY_HUB_MCP_TOKEN" Default="" Mode="" Description="Optional. A secret of 24+ characters that turns on the /mcp address, so Claude on other machines can search your library (send it as Authorization: Bearer). Empty = off" Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
   <Config Name="SOP-Hub address" Target="SUMMARY_HUB_SOPHUB_URL" Default="" Mode="" Description="Optional. Address of your SOP-Hub, for example http://aon-server.local:8080. Lets you send how-to notes to it as draft guides" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="SOP-Hub token" Target="SUMMARY_HUB_SOPHUB_TOKEN" Default="" Mode="" Description="Optional. Your SOP-Hub login token (browser developer tools, Local Storage, sophub_token). Lasts 30 days" Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
   <Config Name="SOP-Hub workspace" Target="SUMMARY_HUB_SOPHUB_WORKSPACE" Default="" Mode="" Description="Optional. Workspace name, only needed when SOP-Hub has more than one" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>

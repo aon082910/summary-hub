@@ -5,6 +5,7 @@ background (watch mode), so one container does everything.
 """
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import os
@@ -372,6 +373,17 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
     auth = Auth(s.data_dir / "auth.json")
     control = WorkerControl(s, workers or int(os.environ.get("SUMMARY_HUB_WORKERS", "2")))
 
+    mcp_app, mcp_server_obj, mcp_fails = None, None, {}
+    if s.mcp_token:
+        if len(s.mcp_token) < 24:
+            print("SUMMARY_HUB_MCP_TOKEN is shorter than 24 characters: the /mcp endpoint stays off", flush=True)
+        else:
+            try:
+                from . import mcp_server
+                mcp_app, mcp_server_obj = mcp_server.http_app(s)
+            except ImportError:
+                print("SUMMARY_HUB_MCP_TOKEN is set but the mcp package is not installed: /mcp stays off", flush=True)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if auth.setup_code:
@@ -382,7 +394,11 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
         if start_worker:
             control.start_indexer(float(os.environ.get("SUMMARY_HUB_INDEX_EVERY", "300")))
             control.start_scheduler()
-        yield
+        if mcp_server_obj is not None:
+            async with mcp_server_obj.session_manager.run():
+                yield
+        else:
+            yield
         control.stop(wait=5)
         if control.index_thread:
             control._indexer_stop.set()
@@ -394,11 +410,23 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
-        if request.method == "POST":           # CSRF: a form from another site is refused
+        if request.method == "POST" and not request.url.path.startswith("/mcp"):           # CSRF: a form from another site is refused
             origin = request.headers.get("origin")
             if origin and origin != "null" and urlsplit(origin).netloc != request.headers.get("host"):
                 return PlainTextResponse("cross-site request refused", status_code=403)
         path = request.url.path
+        if path == "/mcp" or path.startswith("/mcp/"):       # tools for Claude: bearer token, not the login
+            if mcp_app is None:
+                return PlainTextResponse("not found", status_code=404)
+            who, now = client(request) or "?", time.time()
+            tries = [t for t in mcp_fails.get(who, []) if now - t < 300]
+            if len(tries) >= 10:
+                return PlainTextResponse("too many wrong tokens; wait 5 minutes", status_code=429)
+            sent = request.headers.get("authorization", "")
+            if not (sent.startswith("Bearer ") and hmac.compare_digest(sent[7:].encode(), s.mcp_token.encode())):
+                mcp_fails[who] = tries + [now]
+                return PlainTextResponse("unauthorized", status_code=401, headers={"WWW-Authenticate": "Bearer"})
+            return await call_next(request)
         if path not in PUBLIC and not auth.check_session(request.cookies.get(COOKIE)):
             if request.method != "GET":
                 return PlainTextResponse("log in first", status_code=401)
@@ -1046,6 +1074,8 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
         resp.delete_cookie(COOKIE, path="/")
         return resp
 
+    if mcp_app is not None:
+        app.mount("/", mcp_app)            # last: every web route above wins, only /mcp falls through to the tools
     return app
 
 

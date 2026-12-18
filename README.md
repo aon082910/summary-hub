@@ -27,6 +27,7 @@ Downloaded media stays in `<processing>/_work/item-N/` until you approve deletin
 | `SUMMARY_HUB_COOKIES` | Path to a `cookies.txt` for private Facebook videos (Unraid) |
 | `SUMMARY_HUB_COOKIES_BROWSER` | Browser to read cookies from, for example `chrome` (Windows) |
 | `SUMMARY_HUB_SOPHUB_URL`, `SUMMARY_HUB_SOPHUB_TOKEN`, `SUMMARY_HUB_SOPHUB_WORKSPACE` | SOP-Hub address, a SOP-Hub login token, and the workspace name (only needed when SOP-Hub has more than one). See "SOP-Hub link" |
+| `SUMMARY_HUB_MCP_TOKEN` | Secret (24+ characters) that turns on the `/mcp` endpoint. Empty = off |
 | `SUMMARY_HUB_SKILLS_DIR` | Skill library that `skill approve` copies into (Windows: `D:\AI Skills`) |
 | `SUMMARY_HUB_AUTO_SKILLS` | `0` stops automatic skill drafts after a course summary |
 | `SUMMARY_HUB_LOCAL_STT`, `SUMMARY_HUB_WHISPER_MODEL` | Offline speech-to-text switch and model size |
@@ -172,6 +173,20 @@ Public reels and page videos work without a login. Group posts and private video
         "SUMMARY_HUB_LIBRARY": "\\\\aon-server.local\\AI\\Summary-Hub\\Finished",
         "SUMMARY_HUB_DATA": "D:\\AI Projects\\AoN-Unraid-Apps\\Summary-Hub\\data"
       }
+    }
+  }
+}
+```
+
+- **MCP over HTTP:** the web server can serve the same five tools at `/mcp`, so Claude on any machine (the Unraid container has the API keys, so meaning search works) can use the library without a copy of it. It is off until you set `SUMMARY_HUB_MCP_TOKEN` to a secret of at least 24 characters (make one with `python -c "import secrets;print(secrets.token_urlsafe(32))"`; it is masked in the Unraid template). Every request needs `Authorization: Bearer <token>`; ten wrong tries lock a client out for 5 minutes. The token opens only `/mcp`, never the web pages. Use it on your LAN or behind an HTTPS proxy; the token travels in plain text over plain HTTP. Example `.mcp.json` entry:
+
+```json
+{
+  "mcpServers": {
+    "summary-hub": {
+      "type": "http",
+      "url": "http://aon-server.local:20170/mcp",
+      "headers": { "Authorization": "Bearer <your token>" }
     }
   }
 }
