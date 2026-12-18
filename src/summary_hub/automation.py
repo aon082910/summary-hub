@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
-from . import digest, ideas, watch
+from . import backup, digest, ideas, watch
 from .config import Settings
 from .library import Catalog
 
@@ -25,6 +25,14 @@ def tick(s: Settings, ai=None, *, now: datetime | None = None) -> list[str]:
             cat.kv_set("watch_last", now.isoformat(timespec="seconds"))
             done.append(f"watch: {rep['checked']} source(s), {rep['queued']} new video(s) queued"
                         + (f", {len(rep['errors'])} error(s)" if rep["errors"] else ""))
+        utc_day = now.strftime("%Y-%m-%d")
+        if s.backup_keep > 0 and cat.kv_get("backup_last") != utc_day:
+            try:
+                path = backup.make(s, now)
+                cat.kv_set("backup_last", utc_day)
+                done.append(f"backup: {path.name}")
+            except Exception as e:  # noqa: BLE001 - a failed copy must not stop the rest
+                log.warning("catalog backup failed: %s", e)
         local = now.astimezone()
         today = local.strftime("%Y-%m-%d")
         if s.digest_hour >= 0 and local.hour >= s.digest_hour and cat.kv_get("digest_last") != today:

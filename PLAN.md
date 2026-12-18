@@ -491,3 +491,6 @@ Opened Courses, a course, SOP-Hub, Saved, Watch, Ideas, Merge, Flashcards and a 
 
 ### Fresh-catalog hold (2026-12-19): built, not committed
 `runner.inbox_held`: decided once and kept in kv `inbox_hold` (held / released). Held when the catalog has no items and no inbox history but the library already has notes (the first Unraid install re-ingested the Carpentry book this way). While held, `serve`/`run --watch` skip the Processing scan; `run --inbox-once` still scans (explicit). Queue page shows a notice with a "Release the hold" button; `summary-hub inbox [status|release]`. Existing installs (items present) are released on first check. 4 tests; 150 total pass.
+
+### Catalog backups (2026-12-19): built, not committed
+`backup.py`: SQLite online backup (safe while workers write) to `<data>/backups/catalog-YYYYMMDD-HHMMSS.sqlite`, once per UTC day from the scheduler tick (kv `backup_last`), newest `SUMMARY_HUB_BACKUP_KEEP` kept (7, 0 = off). `summary-hub backup list|make|restore <file> [--apply]`; restore validates the file, saves the current catalog first, refuses paths outside the backup folder. Not done: copies to another disk or share, a web button. Existing tick tests set `backup_keep=0`. 8 tests; 154 total pass. Template variable added (advanced).

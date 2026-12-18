@@ -280,7 +280,7 @@ def test_ideas_budget_and_no_ideas(tmp_path):
 
 def test_automation_tick_runs_each_job_once(tmp_path, monkeypatch):
     s, cat = biz_lib(tmp_path)
-    s.digest_hour, s.watch_every_hours = 0, 6
+    s.digest_hour, s.watch_every_hours, s.backup_keep = 0, 6, 0
     watch.add(cat, "https://www.youtube.com/@x/videos")
     monkeypatch.setattr(intake, "expand_playlist", lambda url, limit=50, since="": [])
     monkeypatch.setattr(watch, "check", lambda cat, **kw: {"checked": 1, "queued": 0, "errors": [], "per_source": {}})
@@ -298,7 +298,7 @@ def test_automation_tick_runs_each_job_once(tmp_path, monkeypatch):
 
 def test_automation_without_ai_still_writes_digest(tmp_path):
     s = settings(tmp_path)
-    s.digest_hour = 0
+    s.digest_hour, s.backup_keep = 0, 0
     msgs = automation.tick(s, None, now=datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc))
     assert msgs == ["digest: nothing new, no note written"] and not (s.library_dir / "digests").exists()
     cat = Catalog(s.catalog_path)

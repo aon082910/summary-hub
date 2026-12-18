@@ -27,6 +27,7 @@ Downloaded media stays in `<processing>/_work/item-N/` until you approve deletin
 | `SUMMARY_HUB_COOKIES` | Path to a `cookies.txt` for private Facebook videos (Unraid) |
 | `SUMMARY_HUB_COOKIES_BROWSER` | Browser to read cookies from, for example `chrome` (Windows) |
 | `SUMMARY_HUB_SOPHUB_URL`, `SUMMARY_HUB_SOPHUB_TOKEN`, `SUMMARY_HUB_SOPHUB_WORKSPACE` | SOP-Hub address, a SOP-Hub login token, and the workspace name (only needed when SOP-Hub has more than one). See "SOP-Hub link" |
+| `SUMMARY_HUB_BACKUP_KEEP` | Daily catalog copies to keep (default 7, 0 = off) |
 | `SUMMARY_HUB_MCP_TOKEN` | Secret (24+ characters) that turns on the `/mcp` endpoint. Empty = off |
 | `SUMMARY_HUB_SKILLS_DIR` | Skill library that `skill approve` copies into (Windows: `D:\AI Skills`) |
 | `SUMMARY_HUB_AUTO_SKILLS` | `0` stops automatic skill drafts after a course summary |
@@ -75,6 +76,7 @@ summary-hub index                                   # update the search index (k
 summary-hub search <words> [--kind video|course|book|skill]
 summary-hub ask <question>                          # answer only from your notes, with numbered sources
 summary-hub mcp                                     # MCP server on stdio for Claude (needs the [mcp] extra)
+summary-hub backup [list|make|restore <file> --apply]   # daily catalog copies (kept in the data folder, 7 by default)
 summary-hub inbox [status|release]                # the automatic Processing scan can be held on a fresh catalog
 summary-hub costs [--days 30]                     # AI spending per day and kind of work, most expensive items (also the Costs page)
 summary-hub import-catalog <old catalog.sqlite>      # move a catalog from another machine (plan only; --apply to do it)
@@ -200,6 +202,8 @@ Public reels and page videos work without a login. Group posts and private video
 A new install starts with an empty catalog, so it treats every file left in the Processing folder as new and writes the notes again. To avoid that, bring the old catalog along: stop `serve`, copy `catalog.sqlite` from the old data folder to the new machine, then run `summary-hub import-catalog <that file>`. It lists what it would rewrite (full paths of notes and work files, found from the old Finished and Processing folders) and changes nothing until you add `--apply`. A catalog that already has items needs `--replace` and is kept as a backup. The search index is rebuilt at the next start. In the Docker container: `docker exec summary-hub summary-hub import-catalog /config/old.sqlite --apply` (put the file in the appdata folder first).
 
 **Safety net:** if a catalog is empty but the library already has notes, `serve` holds back the automatic Processing scan, shows a notice on the Queue page and writes a line to the log. Import the old catalog, or lift the hold with the button or `summary-hub inbox release` (`summary-hub inbox` shows the state). Installs that already have history are never held.
+
+**Catalog backups:** while `serve` runs, the catalog (the queue, course and book progress, spending, watched channels) is copied once a day to `<data folder>/backups/` (in Docker: the appdata folder). The newest `SUMMARY_HUB_BACKUP_KEEP` copies are kept (default 7, 0 = off). The notes themselves are plain files in the library; back that share up as you do other shares. A copy in the same folder does not protect against a lost disk. `summary-hub backup restore <file>` shows what it would do; stop `serve`, add `--apply`, and the replaced catalog is saved as a backup first.
 
 ## Obsidian
 

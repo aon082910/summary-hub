@@ -502,6 +502,32 @@ def cmd_flashcards(args) -> int:
         cat.close()
 
 
+def cmd_backup(args) -> int:
+    from . import backup
+    s = load_settings()
+    try:
+        if args.action == "list":
+            items = backup.listing(s)
+            for p in items:
+                print(f"{p.name}  {p.stat().st_size // 1024} KB")
+            print(f"{len(items)} backup(s) in {backup.backup_dir(s)} (keeping {s.backup_keep or 'none'})")
+        elif args.action == "make":
+            print(f"saved {backup.make(s)}")
+        else:
+            if not args.name:
+                print("give the backup file name (see 'summary-hub backup list')")
+                return 2
+            if not args.apply:
+                print(f"Would restore {args.name} as the catalog. Stop 'serve', then add --apply "
+                      "(the current catalog is saved as a backup first).")
+                return 0
+            print(f"restored {backup.restore(s, args.name).name}; start 'serve' again")
+    except ValueError as e:
+        print(e)
+        return 2
+    return 0
+
+
 def cmd_inbox(args) -> int:
     from .runner import inbox_held
     s = load_settings()
@@ -846,6 +872,12 @@ def main(argv: list[str] | None = None) -> int:
     fc.add_argument("--force", action="store_true", help="make the cards again for notes that already have them")
     fc.add_argument("--limit", type=int, help="ask about at most this many notes in this run")
     fc.set_defaults(fn=cmd_flashcards)
+
+    bu = sub.add_parser("backup", help="daily catalog copies: list, make one now, restore")
+    bu.add_argument("action", choices=["list", "make", "restore"], nargs="?", default="list")
+    bu.add_argument("name", nargs="?", help="backup file name (restore)")
+    bu.add_argument("--apply", action="store_true", help="really restore (stop 'serve' first)")
+    bu.set_defaults(fn=cmd_backup)
 
     ib = sub.add_parser("inbox", help="show or release the hold on the automatic inbox scan")
     ib.add_argument("action", choices=["status", "release"], nargs="?", default="status")
