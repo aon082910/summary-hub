@@ -482,3 +482,6 @@ Opened Courses, a course, SOP-Hub, Saved, Watch, Ideas, Merge, Flashcards and a 
 
 ### import-catalog (2026-12-19): built, not committed
 `importcat.py` + `summary-hub import-catalog <file> [--library-from X] [--processing-from Y] [--apply] [--replace]`. Why: the first Unraid install had an empty catalog and re-ingested the Carpentry book left in Processing (5 duplicate notes, removed by hand). Works on a copy, finds the old Finished/Processing roots from the stored paths (UNC, drive or POSIX), rewrites the six path columns to this machine's folders, plan-only by default, backs up an existing catalog, drops the search index. Checked against the real Windows catalog: 85 paths, same as the hand fix. 5 tests; 143 total pass. Not done: a guard that warns when a fresh catalog meets a non-empty Processing folder.
+
+### ask_notes MCP tool (2026-12-19): built, not committed
+`ask_notes(question)` in `mcp_server.build`: same `search.ask` as the web page and CLI. Returns the answer plus numbered sources. Refuses without a key, with an empty question, or when `daily_usd_max` is used up (no AI call); a model failure comes back as text. Spend is recorded as "ask". One test; 144 total expected.

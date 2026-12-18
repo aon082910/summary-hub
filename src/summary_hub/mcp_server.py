@@ -16,7 +16,7 @@ from .search import Index, find_skill, safe_rel, skill_dirs, split_front
 INSTRUCTIONS = (
     "Summary-Hub is the user's library of Markdown notes made from videos (Facebook reels, YouTube), "
     "course lessons and book chapters, plus Claude skills built from them. Use search_notes first, then "
-    "get_note for the full note. Notes are summaries: cite the note title and its source link when you use one. "
+    "get_note for the full note, or ask_notes for a written answer with sources (small cost). Notes are summaries: cite the note title and its source link when you use one. "
     "Skills: list_skills and get_skill. Drafts are not checked by the user yet; say so if you use one."
 )
 
@@ -49,6 +49,37 @@ def build(s: Settings | None = None):
         return [{"path": h.path, "title": h.title, "kind": h.kind, "topics": h.topics,
                  "section": h.heading, "snippet": h.snippet}
                 for h in index.search(query, ai=ai, limit=limit, kind=kind)]
+
+    @server.tool()
+    def ask_notes(question: str) -> str:
+        """Ask a question and get an answer written from the best matching notes, with numbered
+        sources. Uses the writer model: costs about $0.001 and counts toward the daily budget.
+        Use search_notes instead when you only need to find notes."""
+        from .library import Catalog
+        from .search import ask
+        if ai is None:
+            return "ask_notes needs an API key on the server (OMNIROUTE_API_KEY or AIHUB_API_KEY). Use search_notes instead."
+        question = (question or "").strip()[:2000]
+        if not question:
+            return "Give a question."
+        cat = Catalog(s.catalog_path)
+        try:
+            if cat.spent_today() >= s.daily_usd_max:
+                return f"The daily budget of ${s.daily_usd_max:.2f} is used up. Use search_notes, or try again tomorrow."
+            index.update(ai, min_interval=60)
+            try:
+                res = ask(index, ai, question, catalog=cat)
+            except Exception as e:  # model or network failure: tell the caller, do not crash the server
+                return f"The question failed: {str(e)[:200]}"
+        finally:
+            cat.close()
+        lines = [res["answer"]]
+        if res["sources"]:
+            lines.append("\nSources:")
+            for src in res["sources"]:
+                sec = f" > {src['heading']}" if src["heading"] else ""
+                lines.append(f"[{src['n']}] {src['title']}{sec} ({src['path']})")
+        return "\n".join(lines)
 
     @server.tool()
     def get_note(path: str, include_transcript: bool = False) -> str:

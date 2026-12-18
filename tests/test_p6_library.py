@@ -284,3 +284,29 @@ def test_web_search_ask_and_obsidian_button(tmp_path):
     before = len(ai.chats)
     r = c.post("/ask", data={"q": "patch"})
     assert r.status_code == 303 and "budget" in r.headers["location"] and len(ai.chats) == before
+
+
+def test_mcp_ask_notes(tmp_path, monkeypatch):
+    pytest.importorskip("mcp")
+    from summary_hub import ai as ai_mod, mcp_server
+    s = lib(tmp_path)
+    # no key: ask_notes explains instead of failing
+    s.keys = {k: "" for k in s.keys}
+    server = mcp_server.build(s)
+    assert "needs an API key" in _call(server, "ask_notes", {"question": "drywall?"})
+    # with a key: answer plus numbered sources, spend counted
+    fake = FakeAI()
+    monkeypatch.setattr(ai_mod, "AIClient", lambda settings: fake)
+    s.keys = {**s.keys, next(iter(s.keys)): "k"}
+    server = mcp_server.build(s)
+    out = _call(server, "ask_notes", {"question": "how do I patch a big hole in drywall?"})
+    assert "Use a mesh patch [1]." in out and "[1] How to Patch Drywall Holes" in out
+    cat = Catalog(s.catalog_path)
+    assert cat.spent_today() > 0
+    # used-up budget: no AI call
+    calls = len(fake.chats)
+    s.daily_usd_max = 0.0
+    assert "budget" in _call(server, "ask_notes", {"question": "drywall?"})
+    assert len(fake.chats) == calls
+    assert not _call(server, "ask_notes", {"question": "  "}).startswith("Use a mesh")
+    assert "ask_notes" in {t.name for t in asyncio.run(server.list_tools())}

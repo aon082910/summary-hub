@@ -162,7 +162,7 @@ Public reels and page videos work without a login. Group posts and private video
 - **Search** (web page Search, or `summary-hub search`) ranks parts by keywords and by meaning together and shows the best part of each note.
 - **Ask** (button on the Search page, or `summary-hub ask`) sends the best 8 parts to the writer model. The answer uses only those notes and cites them as [1], [2] ... Each question costs about $0.001 and counts toward the daily budget.
 - An index keeps the embedding model that made it, so vectors from different models are never mixed. After changing the `embed` tier, run `summary-hub index --rebuild-vectors`.
-- **MCP server:** `summary-hub mcp` gives any Claude session these read-only tools: `search_notes`, `get_note` (transcript left out unless asked), `browse`, `list_skills` and `get_skill`. It needs no API key: without one, search is keyword only. Install with `pip install -e ".[mcp]"`. Example `.mcp.json` entry on Windows:
+- **MCP server:** `summary-hub mcp` gives any Claude session these read-only tools: `search_notes`, `get_note` (transcript left out unless asked), `browse`, `list_skills`, `get_skill` and `ask_notes` (an answer written from the best notes, with numbered sources; about $0.001 a question, counts toward the daily budget, stops when it is used up, and needs an API key on the machine where the server runs, so it works best over HTTP from the Unraid container). The other tools need no API key: without one, search is keyword only. Install with `pip install -e ".[mcp]"`. Example `.mcp.json` entry on Windows:
 
 ```json
 {
@@ -179,7 +179,7 @@ Public reels and page videos work without a login. Group posts and private video
 }
 ```
 
-- **MCP over HTTP:** the web server can serve the same five tools at `/mcp`, so Claude on any machine (the Unraid container has the API keys, so meaning search works) can use the library without a copy of it. It is off until you set `SUMMARY_HUB_MCP_TOKEN` to a secret of at least 24 characters (make one with `python -c "import secrets;print(secrets.token_urlsafe(32))"`; it is masked in the Unraid template). Every request needs `Authorization: Bearer <token>`; ten wrong tries lock a client out for 5 minutes. The token opens only `/mcp`, never the web pages. Use it on your LAN or behind an HTTPS proxy; the token travels in plain text over plain HTTP. Example `.mcp.json` entry:
+- **MCP over HTTP:** the web server can serve the same five tools at `/mcp`, so Claude on any machine (the Unraid container has the API keys, so meaning search and ask_notes work) can use the library without a copy of it. It is off until you set `SUMMARY_HUB_MCP_TOKEN` to a secret of at least 24 characters (make one with `python -c "import secrets;print(secrets.token_urlsafe(32))"`; it is masked in the Unraid template). Every request needs `Authorization: Bearer <token>`; ten wrong tries lock a client out for 5 minutes. The token opens only `/mcp`, never the web pages. Use it on your LAN or behind an HTTPS proxy; the token travels in plain text over plain HTTP. Example `.mcp.json` entry:
 
 ```json
 {
