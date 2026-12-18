@@ -35,6 +35,9 @@ First login: user aon0829. Open the web UI from your local network and enter the
   <Requires>An OpenAI-compatible AI endpoint (OmniRoute and/or AI-Hub) with an API key. Internet access to download videos.</Requires>
   <Date>2026-12-19</Date>
   <Changes>
+### 0.5.6
+A weekly review note is written on Sundays (notes by topic, spending, and what waits for you). New command `summary-hub weekly`.
+
 ### 0.5.5
 The catalog is copied once a day into the appdata folder (7 copies kept, setting "Catalog backups kept"). New command `summary-hub backup list|make|restore`.
 
