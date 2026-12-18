@@ -96,6 +96,30 @@ def finish_courses(s: Settings, cat: Catalog, stats: RunStats) -> None:
         ai.close()
 
 
+def inbox_held(s: Settings, cat: Catalog) -> bool:
+    """True while the automatic inbox scan is held back.
+
+    A brand new catalog that sits next to a library full of notes (a new install, or a catalog
+    that was lost) would treat every file left in Processing as new and write the notes again.
+    The first check decides once and remembers: hold when the catalog has no items and no inbox
+    history but the library already has notes; otherwise release. `summary-hub inbox release`
+    (or the button on the Queue page) lifts a hold.
+    """
+    state = cat.kv_get("inbox_hold")
+    if state in ("held", "released"):
+        return state == "held"
+    fresh = (cat.db.execute("select count(*) from items").fetchone()[0] == 0
+             and cat.db.execute("select count(*) from inbox_seen").fetchone()[0] == 0)
+    has_notes = s.library_dir.is_dir() and next(s.library_dir.rglob("*.md"), None) is not None
+    state = "held" if fresh and has_notes else "released"
+    cat.kv_set("inbox_hold", state)
+    if state == "held":
+        _say("inbox scan is on hold: this catalog is empty but the library already has notes, so files in "
+             "Processing might be processed again. Import the old catalog (summary-hub import-catalog) or "
+             "run 'summary-hub inbox release'")
+    return state == "held"
+
+
 def run(s: Settings, *, workers: int = 2, watch: bool = False, inbox_every: int = 60,
         inbox_once: bool = False, stop: threading.Event | None = None) -> RunStats:
     """Process everything due. With watch=True, keep running and scan the inbox every inbox_every s."""
@@ -111,7 +135,7 @@ def run(s: Settings, *, workers: int = 2, watch: bool = False, inbox_every: int 
         if inbox_once:  # files are already fully copied: no need to wait a scan
             res = intake.scan_inbox(cat, s.processing_dir, wait_stable=False, settings=s)
             _say(f"inbox: {res}")
-        elif watch:
+        elif watch and not inbox_held(s, cat):
             res = intake.scan_inbox(cat, s.processing_dir, settings=s)
             if res.queued:
                 _say(f"inbox: {res}")
@@ -122,6 +146,8 @@ def run(s: Settings, *, workers: int = 2, watch: bool = False, inbox_every: int 
             stop.wait(1)
             if watch and not stop.is_set() and time.time() - last_scan >= inbox_every:
                 last_scan = time.time()
+                if inbox_held(s, cat):
+                    continue
                 res = intake.scan_inbox(cat, s.processing_dir, settings=s)
                 if res.queued:
                     _say(f"inbox: {res}")

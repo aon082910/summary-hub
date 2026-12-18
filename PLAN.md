@@ -488,3 +488,6 @@ Opened Courses, a course, SOP-Hub, Saved, Watch, Ideas, Merge, Flashcards and a 
 
 ### Costs page (2026-12-19): built, not committed
 `costs.py`, `summary-hub costs [--days N] [--top N]` and the web page Costs (7/30/90 days). Sums the items table (each finished item's cost, by UTC day, split videos vs course and book lessons) and the spend table (ask, merge, digest, skill, ideas ...). Shows today against the daily cap, average per item and the most expensive items. Read-only. 2 tests; 146 total expected.
+
+### Fresh-catalog hold (2026-12-19): built, not committed
+`runner.inbox_held`: decided once and kept in kv `inbox_hold` (held / released). Held when the catalog has no items and no inbox history but the library already has notes (the first Unraid install re-ingested the Carpentry book this way). While held, `serve`/`run --watch` skip the Processing scan; `run --inbox-once` still scans (explicit). Queue page shows a notice with a "Release the hold" button; `summary-hub inbox [status|release]`. Existing installs (items present) are released on first check. 4 tests; 150 total pass.

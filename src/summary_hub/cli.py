@@ -502,6 +502,22 @@ def cmd_flashcards(args) -> int:
         cat.close()
 
 
+def cmd_inbox(args) -> int:
+    from .runner import inbox_held
+    s = load_settings()
+    cat = Catalog(s.catalog_path)
+    try:
+        if args.action == "release":
+            cat.kv_set("inbox_hold", "released")
+            print("inbox scan released: files in Processing will be picked up")
+            return 0
+        print("inbox scan is on hold (catalog empty but the library has notes)" if inbox_held(s, cat)
+              else "inbox scan is active")
+    finally:
+        cat.close()
+    return 0
+
+
 def cmd_costs(args) -> int:
     from . import costs
     s = load_settings()
@@ -830,6 +846,10 @@ def main(argv: list[str] | None = None) -> int:
     fc.add_argument("--force", action="store_true", help="make the cards again for notes that already have them")
     fc.add_argument("--limit", type=int, help="ask about at most this many notes in this run")
     fc.set_defaults(fn=cmd_flashcards)
+
+    ib = sub.add_parser("inbox", help="show or release the hold on the automatic inbox scan")
+    ib.add_argument("action", choices=["status", "release"], nargs="?", default="status")
+    ib.set_defaults(fn=cmd_inbox)
 
     cs = sub.add_parser("costs", help="AI spending per kind of work and the most expensive items")
     cs.add_argument("--days", type=int, default=30)

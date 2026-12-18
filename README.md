@@ -75,6 +75,7 @@ summary-hub index                                   # update the search index (k
 summary-hub search <words> [--kind video|course|book|skill]
 summary-hub ask <question>                          # answer only from your notes, with numbered sources
 summary-hub mcp                                     # MCP server on stdio for Claude (needs the [mcp] extra)
+summary-hub inbox [status|release]                # the automatic Processing scan can be held on a fresh catalog
 summary-hub costs [--days 30]                     # AI spending per day and kind of work, most expensive items (also the Costs page)
 summary-hub import-catalog <old catalog.sqlite>      # move a catalog from another machine (plan only; --apply to do it)
 summary-hub obsidian add|remove|list|sync|recopy    # copy chosen notes into the vault folder
@@ -197,6 +198,8 @@ Public reels and page videos work without a login. Group posts and private video
 ## Moving to another machine
 
 A new install starts with an empty catalog, so it treats every file left in the Processing folder as new and writes the notes again. To avoid that, bring the old catalog along: stop `serve`, copy `catalog.sqlite` from the old data folder to the new machine, then run `summary-hub import-catalog <that file>`. It lists what it would rewrite (full paths of notes and work files, found from the old Finished and Processing folders) and changes nothing until you add `--apply`. A catalog that already has items needs `--replace` and is kept as a backup. The search index is rebuilt at the next start. In the Docker container: `docker exec summary-hub summary-hub import-catalog /config/old.sqlite --apply` (put the file in the appdata folder first).
+
+**Safety net:** if a catalog is empty but the library already has notes, `serve` holds back the automatic Processing scan, shows a notice on the Queue page and writes a line to the log. Import the old catalog, or lift the hold with the button or `summary-hub inbox release` (`summary-hub inbox` shows the state). Installs that already have history are never held.
 
 ## Obsidian
 

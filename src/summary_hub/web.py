@@ -185,6 +185,9 @@ started (Unraid: the container's log; Windows: the terminal). This page works on
 <p><label>Password again<input type="password" name="password2" autocomplete="new-password"></label></p>
 <button>Set password</button></form></div>{% endblock %}""",
     "queue.html": """{% extends "base.html" %}{% block body %}
+{% if held %}<div class="card"><p class="bad"><b>Inbox scan on hold.</b> This catalog is empty but the library already has notes, so files left in Processing might be processed again.
+Move the old catalog over (<code>summary-hub import-catalog</code>) or release the hold.</p>
+<form class="inline" method="post" action="/inbox/release"><button>Release the hold</button></form></div>{% endif %}
 <div class="card"><div class="stats">
 {% for k, v in counts %}<div class="stat"><span class="muted">{{ k }}</span><b>{{ v }}</b></div>{% endfor %}
 <div class="stat"><span class="muted">spent today</span><b>${{ "%.4f"|format(spent) }}</b><span class="muted">of ${{ "%.2f"|format(budget) }}</span></div>
@@ -530,7 +533,8 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
                                "summary": _rel(s, c["summary_path"])})
             due, later = cat.pending_count()
             order = ["queued", "running", "done", "skipped", "failed"]
-            return page("queue.html", request, title="Queue", rows=recent, groups=groups,
+            from .runner import inbox_held
+            return page("queue.html", request, title="Queue", held=inbox_held(s, cat), rows=recent, groups=groups,
                         counts=[(k, counts.get(k, 0)) for k in order], spent=cat.spent_today(),
                         budget=s.daily_usd_max, running=control.running, due=due, later=later)
         finally:
@@ -877,6 +881,15 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
         finally:
             cat.close()
         return back(f"/library?path={quote(files[0].relative_to(s.library_dir).as_posix())}", "report written")
+
+    @app.post("/inbox/release")
+    def inbox_release():
+        cat = Catalog(s.catalog_path)
+        try:
+            cat.kv_set("inbox_hold", "released")
+        finally:
+            cat.close()
+        return back("/", "inbox scan released")
 
     @app.get("/costs")
     def costs_view(request: Request, days: int = 30):
