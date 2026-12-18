@@ -119,9 +119,56 @@ def cmd_course(args) -> int:
             finally:
                 ai.close()
             return 0
+        if args.action in ("show", "retry"):
+            if not args.target or not cat.course_get(args.target):
+                print("give the course or book name (see: summary-hub course list)")
+                return 2
+            if args.action == "show":
+                p = courses.progress(s, cat, args.target)
+                print(f"{p['kind']} {p['name']}: {p['status']}, {p['done']}/{p['total']} done, {p['failed']} failed, "
+                      f"{p['open']} waiting, ${p['cost']:.4f}" + (f", summary {p['summary']}" if p["summary"] else ""))
+                for m in p["modules"]:
+                    print(f"  {m['name']}: {m['done']}/{len(m['lessons'])}")
+                    for x in m["lessons"]:
+                        if x["status"] not in ("done", "skipped"):
+                            print(f"    {x['status']:<8} {x['lesson'][:60]} {x['error'][:80]}")
+                return 0
+            n = courses.retry_failed(cat, args.target)
+            print(f"queued {n} failed lesson(s) again")
+            if n == 0 or args.queue_only:
+                return 0
+            cat.close()
+            return _run_queue(s, args)
     finally:
         cat.close()
     return 2
+
+
+def cmd_sophub(args) -> int:
+    from . import sophub
+    s = load_settings()
+    cat = Catalog(s.catalog_path)
+    try:
+        if args.action == "list":
+            if msg := sophub.configured(s):
+                print("not set up yet:", msg)
+            rows = sophub.candidates(s, cat)
+            for r in rows:
+                print(f"  {'sent ' + r['sent'][:10] if r['sent'] else 'not sent':<16} [{r['type']}] {r['rel']}")
+            print(f"{len(rows)} how-to and recipe note(s). Send one with: summary-hub sophub send <note path>")
+            return 0
+        if not args.note:
+            print("give the note path (relative to the library)")
+            return 2
+        try:
+            res = sophub.send(s, cat, args.note, again=args.again)
+        except sophub.SopHubError as e:
+            print(f"not sent: {e}")
+            return 1
+        print(f"sent as a draft guide with {res['steps']} step(s): {res['url']}")
+        return 0
+    finally:
+        cat.close()
 
 
 def cmd_book(args) -> int:
@@ -190,11 +237,16 @@ def cmd_skill(args) -> int:
                 notes, refs = skills.notes_from_paths(paths)
                 folder, rep = skills.build(s, ai, source=", ".join(p.name for p in paths), notes=notes,
                                            refs=refs, name=args.name)
+                cat.add_spend(rep["cost_usd"], "skill")
         finally:
             cat.close()
             ai.close()
         print(f"draft {rep['name']}: {rep['steps_kept']} steps kept, {len(rep['steps_dropped'])} dropped, "
               f"${rep['cost_usd']:.4f}")
+        if rep.get("reference_files"):
+            sl = rep.get("step_links") or {}
+            print(f"  {len(rep['reference_files'])} reference file(s); {sl.get('linked', 0)} step link(s), "
+                  f"{sl.get('missed', 0)} not matched to a lesson")
         if rep.get("unchecked"):
             print(f"  WARNING: {len(rep['unchecked'])} line(s) could not be checked; build again before approving")
         for d in rep["steps_dropped"]:
@@ -654,13 +706,19 @@ def main(argv: list[str] | None = None) -> int:
     c.set_defaults(fn=cmd_cleanup)
 
     co = sub.add_parser("course", help="courses: add a folder of lessons, list, or redo a summary")
-    co.add_argument("action", choices=["add", "list", "summarize"])
-    co.add_argument("target", nargs="?", help="course folder (add) or course name (summarize)")
+    co.add_argument("action", choices=["add", "list", "summarize", "show", "retry"])
+    co.add_argument("target", nargs="?", help="course folder (add) or course name (summarize, show, retry)")
     co.add_argument("--name", help="course name (default: the folder name)")
     co.add_argument("--force", action="store_true", help="redo lessons that are already done")
     co.add_argument("--queue-only", action="store_true")
     co.add_argument("--workers", type=int, default=2)
     co.set_defaults(fn=cmd_course)
+
+    so = sub.add_parser("sophub", help="send how-to and recipe notes to SOP-Hub as draft guides")
+    so.add_argument("action", choices=["list", "send"])
+    so.add_argument("note", nargs="?", help="note path inside the library (send)")
+    so.add_argument("--again", action="store_true", help="send a note that was sent before (makes a second guide)")
+    so.set_defaults(fn=cmd_sophub)
 
     bk = sub.add_parser("book", help="books: add an EPUB/PDF/DOCX/MD/TXT book, preview its chapters, list, "
                                      "or redo a summary")

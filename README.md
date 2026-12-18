@@ -26,6 +26,7 @@ Downloaded media stays in `<processing>/_work/item-N/` until you approve deletin
 | `OMNIROUTE_API_KEY`, `AIHUB_API_KEY` | API keys. Never put them in files in this repo |
 | `SUMMARY_HUB_COOKIES` | Path to a `cookies.txt` for private Facebook videos (Unraid) |
 | `SUMMARY_HUB_COOKIES_BROWSER` | Browser to read cookies from, for example `chrome` (Windows) |
+| `SUMMARY_HUB_SOPHUB_URL`, `SUMMARY_HUB_SOPHUB_TOKEN`, `SUMMARY_HUB_SOPHUB_WORKSPACE` | SOP-Hub address, a SOP-Hub login token, and the workspace name (only needed when SOP-Hub has more than one). See "SOP-Hub link" |
 | `SUMMARY_HUB_SKILLS_DIR` | Skill library that `skill approve` copies into (Windows: `D:\AI Skills`) |
 | `SUMMARY_HUB_AUTO_SKILLS` | `0` stops automatic skill drafts after a course summary |
 | `SUMMARY_HUB_LOCAL_STT`, `SUMMARY_HUB_WHISPER_MODEL` | Offline speech-to-text switch and model size |
@@ -61,6 +62,8 @@ summary-hub book add x.pdf --title "T" --author "A"  # set title/author when the
 summary-hub book list                               # books and chapter counts
 summary-hub book summarize "Ann Smith - Shop Basics" # write the book summary page again
 summary-hub skill build --course "My Course"        # draft a Claude skill from a course (--book for a book)
+summary-hub course show|retry "My Course"           # progress per module; retry puts failed lessons back in the queue (--queue-only to skip the run)
+summary-hub sophub list|send <note path>            # send a how-to or recipe note to SOP-Hub as a draft guide
 summary-hub skill build --notes <note.md or folder> # draft a skill from any notes
 summary-hub skill list                              # drafts waiting for review
 summary-hub skill approve <name> --to "D:\AI Skills" # copy a reviewed draft into the skill library
@@ -119,9 +122,21 @@ Drop a book into `Processing/books/`, or run `book add <file>`. Formats: EPUB, P
 - Not readable, and reported without retrying: DRM-protected EPUBs, password-protected PDFs, and scanned PDFs without a text layer (no OCR yet).
 - Notes from bought books are for your own use only.
 
+### Course progress
+
+The Courses page lists every course and book with done, failed and waiting counts. Open one to see each lesson by module, the error of a failed lesson, and the buttons: try the failed ones again, write the summary page again, build a skill draft. Only failed lessons are run again; a finished note is never redone. When a failed lesson is retried, its course goes back to "lessons" at once, so the summary page is written again after the lesson is done. A retry does not start paused workers. A summary page you edited is kept and the new one is saved as `_Course Summary (new).md` beside it. The automatic skill draft is skipped when a draft for that course already exists, so a draft you are reviewing is never replaced.
+
+### SOP-Hub link
+
+The SOP-Hub page (and `summary-hub sophub send <note>`) turns a how-to or recipe note into a **draft** guide in your own SOP-Hub: the title, the TL;DR and source link as description, then tools or ingredients as the first step, one step per note step (the time stays in the text), and the checklist last. Nothing is sent unless you press the button or run the command, and each note is sent once (`--again` makes a second guide). SOP-Hub has no screenshot for these steps; add them there.
+
+Setup: set `SUMMARY_HUB_SOPHUB_URL` (for example `http://aon-server.local:8080`). SOP-Hub has no API keys yet, so Summary-Hub uses a login token: log in to SOP-Hub in a browser, open the developer tools, and copy the value of `sophub_token` from Local Storage into `SUMMARY_HUB_SOPHUB_TOKEN` (masked in the Unraid template). Tokens last 30 days; when SOP-Hub answers 401 the page says to paste a new one. Summary-Hub never asks for or stores your SOP-Hub password.
+
 ### Skills
 
 `skill build` writes a draft to `Finished/skills/_drafts/<name>/`. A second model checks every step against the notes and drops steps the notes do not support (`_build.json` lists them). Nothing reaches the skill library until you read the draft and run `skill approve <name>`, which copies it with a `_source.json` and adds a line under `## summary-hub` in the library's `INDEX.md`. `--replace` overwrites only skills Summary-Hub made.
+
+A skill built from a course or book also gets **reference files**: `references/01-<module>.md` and so on, one per module (a course without module folders, or a module of more than 12 lessons, is cut into parts of 8 lessons). They hold the lesson notes themselves (no transcript, no extra AI call), so SKILL.md can stay short. Each `[ref: lesson]` in a step, gotcha or warning becomes a link to the file that holds that lesson; a ref that matches no lesson stays plain text and is counted in `_build.json`. `approve` copies the `references/` folder and lists every file in `_source.json`, and refuses a draft whose linked file is missing.
 
 ### Offline speech to text
 

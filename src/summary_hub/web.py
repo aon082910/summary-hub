@@ -160,7 +160,7 @@ form.inline{display:inline}pre.note{white-space:pre-wrap;word-wrap:break-word;fo
 a{color:var(--accent)}
 </style></head><body>
 {% if nav %}<header><b>Summary-Hub</b>
-{% for href, label in [("/", "Queue"), ("/add", "Add"), ("/search", "Search"), ("/library", "Library"), ("/merge", "Merge"), ("/flashcards", "Flashcards"), ("/watch", "Watch"), ("/saved", "Saved"), ("/ideas", "Ideas"), ("/skills", "Skills"), ("/cleanup", "Cleanup"), ("/settings", "Settings")] %}
+{% for href, label in [("/", "Queue"), ("/add", "Add"), ("/search", "Search"), ("/library", "Library"), ("/courses", "Courses"), ("/merge", "Merge"), ("/flashcards", "Flashcards"), ("/watch", "Watch"), ("/saved", "Saved"), ("/ideas", "Ideas"), ("/sophub", "SOP-Hub"), ("/skills", "Skills"), ("/cleanup", "Cleanup"), ("/settings", "Settings")] %}
 <a href="{{ href }}" class="{{ 'on' if active == href else '' }}">{{ label }}</a>{% endfor %}
 <form class="inline" method="post" action="/logout" style="margin-left:auto"><button class="plain">Log out</button></form>
 </header>{% endif %}
@@ -259,6 +259,34 @@ notes that did not change are not asked again.</p>
 {% if c.cards %}<a href="/flashcards/download?name={{ c.name|urlq }}&fmt=tsv">Anki .tsv</a> · <a href="/flashcards/download?name={{ c.name|urlq }}&fmt=csv">.csv</a>
 · <a href="/library?path=flashcards/{{ c.name|urlq }}">Markdown</a>{% endif %}</td></tr>{% endfor %}
 {% if not rows %}<tr><td class="muted" colspan="5">no courses or books yet</td></tr>{% endif %}</table></div>{% endblock %}""",
+    "courses.html": """{% extends "base.html" %}{% block body %}<div class="card"><h1>Courses and books</h1>
+<p class="muted">Progress of every lesson or chapter. A failed lesson can be tried again here; finished notes are never redone.</p>
+<table><tr><th>Name</th><th>Kind</th><th>Done</th><th>Failed</th><th>Waiting</th><th>Cost</th><th>Status</th></tr>
+{% for c in rows %}<tr><td><a href="/courses/{{ c.name|urlq }}">{{ c.name }}</a></td><td>{{ c.kind }}</td>
+<td>{{ c.done }}/{{ c.total }} <progress max="{{ c.total or 1 }}" value="{{ c.done }}"></progress></td>
+<td>{% if c.failed %}<span class="bad">{{ c.failed }}</span>{% else %}0{% endif %}</td><td>{{ c.open }}</td><td>${{ "%.3f"|format(c.cost) }}</td><td>{{ c.status }}</td></tr>{% endfor %}
+{% if not rows %}<tr><td class="muted" colspan="7">no courses or books yet</td></tr>{% endif %}</table></div>{% endblock %}""",
+    "course.html": """{% extends "base.html" %}{% block body %}<div class="card"><h1>{{ p.name }}</h1>
+<p class="muted">{{ p.kind }} · {{ p.status }} · {{ p.done }}/{{ p.total }} done · {{ p.failed }} failed · {{ p.open }} waiting · ${{ "%.3f"|format(p.cost) }}
+{% if p.summary %} · <a href="/library?path={{ p.summary|urlq }}">summary page</a>{% endif %}
+{% if p.skill %} · <a href="/skills/{{ p.skill|urlq }}">skill draft {{ p.skill }}</a>{% endif %}</p>
+{% if p.error %}<p class="bad">{{ p.error }}</p>{% endif %}
+{% if p.failed %}<form class="inline" method="post" action="/courses/{{ p.name|urlq }}/retry"><button>Try the {{ p.failed }} failed again</button></form>{% endif %}
+<form class="inline" method="post" action="/courses/{{ p.name|urlq }}/summary"><button class="plain">Write the summary page again</button></form>
+<form class="inline" method="post" action="/courses/{{ p.name|urlq }}/skill"><button class="plain">Build a skill draft (replaces the current one)</button></form>
+<p class="muted">The summary and the skill draft use the writer model and count toward the daily budget. A summary page you edited is kept; the new one is saved beside it.</p></div>
+{% for m in p.modules %}<div class="card"><h2>{{ m.name }} ({{ m.done }}/{{ m.lessons|length }})</h2><table>
+{% for x in m.lessons %}<tr><td>{% if x.note %}<a href="/library?path={{ x.note|urlq }}">{{ x.lesson }}</a>{% else %}{{ x.lesson }}{% endif %}</td>
+<td>{% if x.status == "failed" %}<span class="bad">failed</span>{% else %}{{ x.status }}{% endif %}</td>
+<td class="muted">{{ x.error }}</td><td>{% if x.status == "failed" %}<form class="inline" method="post" action="/courses/{{ p.name|urlq }}/retry/{{ x.id }}"><button class="plain">Try again</button></form>{% endif %}</td></tr>{% endfor %}</table></div>{% endfor %}{% endblock %}""",
+    "sophub.html": """{% extends "base.html" %}{% block body %}<div class="card"><h1>SOP-Hub</h1>
+<p class="muted">Turn a how-to or recipe note into a draft guide in your SOP-Hub. Nothing is sent until you press a button, and each note is sent once.
+{% if problem %}<br><span class="bad">Not set up: {{ problem }}</span>{% else %}<br>Sending to <code>{{ url }}</code>.{% endif %}</p></div>
+<div class="card"><table>
+{% for r in rows %}<tr><td><a href="/library?path={{ r.rel|urlq }}">{{ r.title }}</a> <span class="muted">{{ r.type }}</span></td>
+<td>{% if r.sent %}<span class="ok">sent {{ r.sent[:10] }}</span> <a href="{{ r.url }}" rel="noreferrer noopener">open</a>{% elif not problem %}
+<form class="inline" method="post" action="/sophub/send"><input type="hidden" name="note" value="{{ r.rel }}"><button>Send to SOP-Hub</button></form>{% endif %}</td></tr>{% endfor %}
+{% if not rows %}<tr><td class="muted">no how-to or recipe notes yet</td></tr>{% endif %}</table></div>{% endblock %}""",
     "watch.html": """{% extends "base.html" %}{% block body %}<div class="card"><h1>Channel watch</h1>
 <p class="muted">New uploads of the channels and playlists below are queued every {{ every }} hours while this server runs (the daily budget still applies).
 A morning digest note ({{ digest_hour }}) lists what was finished.</p>
@@ -477,10 +505,8 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
     def retry(item_id: int):
         cat = Catalog(s.catalog_path)
         try:
-            row = cat.get(item_id)
-            if not row or row["status"] != "failed":
+            if not cat.retry_item(item_id):
                 return back("/", "only failed items can be retried")
-            cat.update(item_id, status="queued", attempts=0, next_try=None, error=None)
         finally:
             cat.close()
         return back("/", f"item {item_id} queued again")
@@ -835,6 +861,103 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
             cat.close()
         msg = f"read {rep['asked']} note(s); {rep['ideas']} new idea(s)"
         return back("/ideas", msg + ("; stopped at the daily budget" if rep["stopped_by_budget"] else ""))
+
+    @app.get("/courses")
+    def courses_list(request: Request):
+        cat = Catalog(s.catalog_path)
+        try:
+            rows = [courses.progress(s, cat, c["name"]) for c in cat.courses()]
+        finally:
+            cat.close()
+        return page("courses.html", request, title="Courses", rows=rows)
+
+    @app.get("/courses/{name}")
+    def course_view(request: Request, name: str):
+        cat = Catalog(s.catalog_path)
+        try:
+            p = courses.progress(s, cat, name)
+        finally:
+            cat.close()
+        if p is None:
+            return back("/courses", "no such course or book")
+        return page("course.html", request, title=name, p=p, active="/courses")
+
+    @app.post("/courses/{name}/retry")
+    def course_retry(name: str):
+        cat = Catalog(s.catalog_path)
+        try:
+            n = courses.retry_failed(cat, name)
+        finally:
+            cat.close()
+        return back(f"/courses/{quote(name)}", f"{n} failed lesson(s) queued; start the workers on the Queue page if they are paused" if n else "nothing failed")
+
+    @app.post("/courses/{name}/retry/{item_id}")
+    def course_retry_one(name: str, item_id: int):
+        cat = Catalog(s.catalog_path)
+        try:
+            row = cat.get(item_id)
+            ok = bool(row and row["course"] == name and cat.retry_item(item_id))
+        finally:
+            cat.close()
+        return back(f"/courses/{quote(name)}", "queued again" if ok else "only a failed lesson of this course can be retried")
+
+    @app.post("/courses/{name}/summary")
+    def course_summary(name: str):
+        ai = control.ai()
+        if ai is None:
+            return back(f"/courses/{quote(name)}", "This needs an API key")
+        cat = Catalog(s.catalog_path)
+        try:
+            if cat.spent_today() >= s.daily_usd_max:
+                return back(f"/courses/{quote(name)}", "the daily budget is used up; try again tomorrow")
+            try:
+                path = courses.summarize_course(s, ai, cat, name)
+            except Exception as e:  # noqa: BLE001
+                return back(f"/courses/{quote(name)}", f"failed: {str(e)[:200]}")
+        finally:
+            cat.close()
+        return back(f"/courses/{quote(name)}", f"summary written: {path.name}")
+
+    @app.post("/courses/{name}/skill")
+    def course_skill(name: str):
+        ai = control.ai()
+        if ai is None:
+            return back(f"/courses/{quote(name)}", "This needs an API key")
+        cat = Catalog(s.catalog_path)
+        try:
+            if cat.spent_today() >= s.daily_usd_max:
+                return back(f"/courses/{quote(name)}", "the daily budget is used up; try again tomorrow")
+            try:
+                _, rep = skills.build_from_course(s, ai, cat, name)
+            except Exception as e:  # noqa: BLE001
+                return back(f"/courses/{quote(name)}", f"failed: {str(e)[:200]}")
+        finally:
+            cat.close()
+        return back(f"/courses/{quote(name)}", f"skill draft {rep['name']}: {rep['steps_kept']} steps, "
+                    f"{len(rep.get('reference_files') or [])} reference file(s)")
+
+    @app.get("/sophub")
+    def sophub_page(request: Request):
+        from . import sophub
+        cat = Catalog(s.catalog_path)
+        try:
+            rows = sophub.candidates(s, cat)
+        finally:
+            cat.close()
+        return page("sophub.html", request, title="SOP-Hub", rows=rows, problem=sophub.configured(s), url=s.sophub_url)
+
+    @app.post("/sophub/send")
+    def sophub_send(note: str = Form(...)):
+        from . import sophub
+        cat = Catalog(s.catalog_path)
+        try:
+            try:
+                res = sophub.send(s, cat, note)
+            except sophub.SopHubError as e:
+                return back("/sophub", f"not sent: {e}")
+        finally:
+            cat.close()
+        return back("/sophub", f"sent as a draft guide with {res['steps']} step(s)")
 
     @app.get("/skills")
     def skills_list(request: Request):

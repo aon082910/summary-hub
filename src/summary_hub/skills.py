@@ -55,13 +55,13 @@ def notes_from_paths(paths: list[Path]) -> tuple[str, list[str]]:
 
 
 def build(s: Settings, ai: AIClient, *, source: str, notes: str, refs: list[str],
-          name: str | None = None) -> tuple[Path, dict]:
+          name: str | None = None, references: list[dict] | None = None) -> tuple[Path, dict]:
     """Write a draft skill. Returns (draft folder, report)."""
     if not notes.strip():
         raise ValueError("no notes to build a skill from")
     spent = 0.0
     data, res = ai.chat_json("skill", [{"role": "user", "content": prompts.SKILL.format(
-        source=source, notes=notes, nonce=nonce())}], max_tokens=6000)
+        source=source, notes=notes, nonce=nonce())}], max_tokens=SKILL_MAX_TOKENS)
     spent += cost_usd(s, res.model, res.usage)
     steps = [str(x).strip() for x in data.get("steps") or [] if str(x).strip()]
     if not steps:
@@ -96,15 +96,22 @@ def build(s: Settings, ai: AIClient, *, source: str, notes: str, refs: list[str]
     if folder.exists():
         shutil.rmtree(folder)
     folder.mkdir(parents=True)
-    (folder / "SKILL.md").write_text(render_skill(skill_name, data, refs), encoding="utf-8", newline="\n")
+    links = link_steps(data, references or [])
+    (folder / "SKILL.md").write_text(render_skill(skill_name, data, refs, references), encoding="utf-8", newline="\n")
+    for ref in references or []:
+        (folder / "references").mkdir(exist_ok=True)
+        (folder / "references" / ref["file"]).write_text(ref["text"], encoding="utf-8", newline="\n")
     report = {"name": skill_name, "source": source, "built": datetime.now(timezone.utc).isoformat(timespec="seconds"),
               "writer_model": res.model, "check_model": vmodel, "steps_kept": len(kept["steps"]),
-              "steps_dropped": dropped, "unchecked": unchecked, "sources": refs, "cost_usd": round(spent, 6)}
+              "steps_dropped": dropped, "unchecked": unchecked, "sources": refs, "cost_usd": round(spent, 6),
+              "reference_files": [r["file"] for r in references or []], "step_links": links}
     (folder / "_build.json").write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
     return folder, report
 
 
 VERIFY_BATCH = 12
+SKILL_MAX_TOKENS = 12000      # 6000 cut long course answers off in the middle of the JSON
+VERIFY_MAX_TOKENS = 8000
 
 
 def verify(s: Settings, ai: AIClient, steps: list[str], notes: str) -> tuple[dict, str, float]:
@@ -120,7 +127,7 @@ def verify(s: Settings, ai: AIClient, steps: list[str], notes: str) -> tuple[dic
         for attempt in (1, 2):
             try:
                 data, res = ai.chat_json("writer", [{"role": "user", "content": prompts.VERIFY.format(
-                    steps=numbered, notes=notes, nonce=nonce())}], max_tokens=4000)
+                    steps=numbered, notes=notes, nonce=nonce())}], max_tokens=VERIFY_MAX_TOKENS)
             except AIError as e:
                 log.warning("skill check of lines %d-%d failed (try %d): %s",
                             start + 1, start + len(batch), attempt, e)
@@ -137,7 +144,7 @@ def _yaml_str(v: str) -> str:
     return yaml.safe_dump(v, allow_unicode=True, width=10_000).strip().removesuffix("...").strip()
 
 
-def render_skill(name: str, data: dict, refs: list[str]) -> str:
+def render_skill(name: str, data: dict, refs: list[str], references: list[dict] | None = None) -> str:
     desc = re.sub(r"\s+", " ", str(data.get("description") or "")).strip()[:400]
     out = ["---", f"name: {name}", f"description: {_yaml_str(desc)}", "---", "",
            f"# {data.get('title') or name}", ""]
@@ -151,8 +158,88 @@ def render_skill(name: str, data: dict, refs: list[str]) -> str:
     when_not = [str(g) for g in data.get("when_not") or [] if str(g).strip()]
     if when_not:
         out += ["## When not to use", ""] + [f"- {g}" for g in when_not] + [""]
+    if references:
+        out += ["## Reference files", "",
+                "The full lesson notes are in these files. Read one when a step needs the detail.", ""]
+        for r in references:
+            titles = ", ".join(r["titles"][:6]) + (" ..." if len(r["titles"]) > 6 else "")
+            out.append(f"- [{r['module']}](references/{r['file']}): {titles}")
+        out.append("")
     out += ["## Sources", "", "Built by Summary-Hub from these notes:", ""] + [f"- {r}" for r in refs]
     return "\n".join(out).rstrip() + "\n"
+
+
+REF_MAX_LESSON_CHARS = 6000
+REF_CHUNK = 8
+REF_MAX_MODULE = 12          # a module with more lessons than this is cut into parts
+REF_RE = re.compile(r"\[ref:\s*([^\]]+)\]")
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+
+def _demote(body: str) -> str:
+    """Headings inside a lesson note go one level down, under the lesson's own heading."""
+    return re.sub(r"^(#{1,5}) ", r"#\1 ", body, flags=re.M)
+
+
+def course_references(s: Settings, cat: library.Catalog, course: str) -> list[dict]:
+    """One reference file per module (flat courses and books: per 8 lessons). Built from the lesson notes
+    themselves, no transcript and no AI call. Returns [{file, module, titles, keys, text}]."""
+    groups: dict[str, list[dict]] = {}
+    for row in cat.course_lessons(course):
+        if row["status"] not in ("done", "skipped") or not row["note_path"] or not Path(row["note_path"]).exists():
+            continue
+        front, body = courses._read_note(Path(row["note_path"]))
+        title = str(front.get("title") or Path(row["lesson_rel"] or "").stem)
+        groups.setdefault(courses.module_of(row["lesson_rel"]), []).append({
+            "title": title, "body": body[:REF_MAX_LESSON_CHARS],
+            "keys": {_norm(title), _norm(Path(row["lesson_rel"] or "").stem)} - {""}})
+    if not groups:
+        return []
+    split: dict[str, list[dict]] = {}
+    for module, lessons in groups.items():     # no module folders, or one huge folder: parts of REF_CHUNK lessons
+        if module and len(lessons) <= REF_MAX_MODULE:
+            split[module] = lessons
+            continue
+        for i in range(0, len(lessons), REF_CHUNK):
+            end = min(i + REF_CHUNK, len(lessons))
+            label = f"{module or 'Lessons'} {i + 1}" + (f"-{end}" if end > i + 1 else "")
+            split[label] = lessons[i:i + REF_CHUNK]
+    groups = split
+    out = []
+    for n, (module, lessons) in enumerate(groups.items(), 1):
+        fname = f"{n:02d}-{slug(module or 'lessons')[:40]}.md"
+        text = "\n\n".join([f"# {module or 'Lessons'}", f"Notes of {len(lessons)} lesson(s) from {course}."] +
+                            [f"## {x['title']}\n\n{_demote(x['body'])}" for x in lessons]) + "\n"
+        out.append({"file": fname, "module": module or "Lessons", "titles": [x["title"] for x in lessons],
+                    "keys": set().union(*(x["keys"] for x in lessons)), "text": text})
+    return out
+
+
+def link_steps(data: dict, references: list[dict]) -> dict:
+    """Turn `[ref: Lesson title]` in each step into a link to the reference file holding that lesson.
+    A ref that matches no lesson stays as plain text and is counted."""
+    linked = missed = 0
+    if not references:
+        return {"linked": 0, "missed": 0}
+
+    def one(title: str) -> str:
+        nonlocal linked, missed
+        key = _norm(title)
+        for r in references:
+            if key and key in r["keys"]:
+                linked += 1
+                return f"[ref: {title.strip()}](references/{r['file']})"
+        missed += 1
+        return f"[ref: {title.strip()}]"
+
+    def fix(m):                                # "[ref: A; B]" names two lessons
+        return ", ".join(one(t) for t in m.group(1).split(";") if t.strip())
+    for key in ("steps", "gotchas", "when_not"):
+        data[key] = [REF_RE.sub(fix, str(st)) for st in data.get(key) or []]
+    return {"linked": linked, "missed": missed}
 
 
 def build_from_course(s: Settings, ai: AIClient, cat: library.Catalog, course: str,
@@ -167,7 +254,9 @@ def build_from_course(s: Settings, ai: AIClient, cat: library.Catalog, course: s
     if summary.exists():
         _, body = courses._read_note(summary)
         notes = f"### {kind.capitalize()} summary\n{body}\n\n{notes}"
-    out, report = build(s, ai, source=f"{kind}: {course}", notes=notes, refs=refs, name=name)
+    out, report = build(s, ai, source=f"{kind}: {course}", notes=notes, refs=refs, name=name,
+                        references=course_references(s, cat, course))
+    cat.add_spend(report["cost_usd"], "skill")          # counts toward the daily budget
     if cat.course_get(course):
         cat.course_update(course, skill_name=report["name"])
     return out, report
@@ -199,6 +288,9 @@ def check_draft(folder: Path) -> list[str]:
         problems.append("description must be 20-1024 characters")
     if "## Steps" not in text:
         problems.append("no Steps section")
+    for link in sorted(set(re.findall(r"\]\((references/[^)\s]+)\)", text))):
+        if not (folder / link).is_file():
+            problems.append(f"{link} is linked but missing")
     rep = folder / "_build.json"
     if rep.exists():
         report = json.loads(rep.read_text(encoding="utf-8"))
@@ -225,11 +317,15 @@ def approve(s: Settings, name: str, skills_dir: Path, *, replace: bool = False) 
         shutil.rmtree(dst)
     dst.mkdir(parents=True)
     shutil.copy2(src / "SKILL.md", dst / "SKILL.md")
+    files = ["SKILL.md"]
+    if (src / "references").is_dir():
+        shutil.copytree(src / "references", dst / "references")
+        files += sorted(f"references/{f.name}" for f in (dst / "references").iterdir() if f.is_file())
     report = json.loads((src / "_build.json").read_text(encoding="utf-8"))
     (dst / "_source.json").write_text(json.dumps({
         "slug": name, "name": name, "source_url": report.get("source", ""), "author": "Summary-Hub",
         "grade": "-", "saved_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "files": ["SKILL.md"], "sources": report.get("sources", [])}, indent=1, ensure_ascii=False), encoding="utf-8")
+        "files": files, "sources": report.get("sources", [])}, indent=1, ensure_ascii=False), encoding="utf-8")
     _index_line(skills_dir, name, (src / "SKILL.md").read_text(encoding="utf-8"))
     return dst
 

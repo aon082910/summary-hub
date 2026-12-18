@@ -347,6 +347,12 @@ create table if not exists saved_links (
   url_key text primary key,      -- Facebook Saved link from import-facebook
   url text, title text, added text
 );
+create table if not exists sophub_sent (
+  note_rel text primary key,
+  guide_id text not null,
+  url text,
+  sent text not null
+);
 create table if not exists ideas_seen (
   note_rel text primary key, hash text, added text
 );
@@ -488,6 +494,19 @@ class Catalog:
         key = lambda r: [int(t) if t.isdigit() else t.lower()  # noqa: E731
                          for t in re.split(r"(\d+)", r["lesson_rel"] or "")]
         return sorted(rows, key=key)
+
+    def retry_item(self, item_id: int) -> bool:
+        """Put a failed item back in the queue. A course or book that was already summarized goes back to
+        'lessons', so its summary page is written again once the lesson is done."""
+        row = self.get(item_id)
+        if not row or row["status"] != "failed":
+            return False
+        self.update(item_id, status="queued", attempts=0, next_try=None, error=None)
+        if row["course"]:
+            c = self.course_get(row["course"])
+            if c and c["status"] != "lessons":
+                self.course_update(row["course"], status="lessons", error=None)
+        return True
 
     def courses_ready(self) -> list[str]:
         """Courses whose lessons are all finished but that have no summary yet."""

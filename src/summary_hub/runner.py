@@ -83,7 +83,9 @@ def finish_courses(s: Settings, cat: Catalog, stats: RunStats) -> None:
             stats.count("courses")
             front, _ = courses._read_note(path)
             name = front.get("course") or front.get("book")
-            if front.get("skill_worthy") and s.auto_skill_drafts and name:
+            row = cat.course_get(name) if name else None
+            has_draft = bool(row and row["skill_name"] and (skills.drafts_dir(s) / row["skill_name"]).exists())
+            if front.get("skill_worthy") and s.auto_skill_drafts and name and not has_draft:   # never replace a draft in review
                 try:
                     folder, rep = skills.build_from_course(s, ai, cat, name)
                     _say(f"draft skill {rep['name']}: {rep['steps_kept']} steps, "

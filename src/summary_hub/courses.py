@@ -122,8 +122,10 @@ def summarize_course(s: Settings, ai: AIClient, cat: library.Catalog, name: str)
     path = folder / summary_name(kind)
     path.parent.mkdir(parents=True, exist_ok=True)
     row = cat.course_get(name)
-    path.write_text(render_course(name, data, index, folder, res.model, kind=kind,
-                                  author=(row["author"] or "") if row else ""), encoding="utf-8", newline="\n")
+    from .generated import write_generated
+    path = write_generated(cat, path, render_course(name, data, index, folder, res.model, kind=kind,
+                                                    author=(row["author"] or "") if row else ""), untouched_ok=True)
+    cat.add_spend(usd, "course summary")                # counts toward the daily budget
     lesson_cost = sum(r["cost_usd"] or 0 for r in cat.course_lessons(name))
     cat.course_update(name, status="summarized", summary_path=str(path), cost_usd=round(lesson_cost + usd, 6),
                       error=None)
@@ -203,3 +205,45 @@ def status_lines(cat: library.Catalog) -> list[str]:
                      (f", ${c['cost_usd']:.4f}" if c["cost_usd"] else "") +
                      (f", skill {c['skill_name']}" if c["skill_name"] else ""))
     return lines
+
+
+def module_of(lesson_rel: str | None) -> str:
+    """First folder of a lesson path ("Module 1/Intro.mp4" -> "Module 1"); "" for a flat course."""
+    parts = (lesson_rel or "").replace("\\", "/").split("/")
+    return parts[0] if len(parts) > 1 else ""
+
+
+def progress(s: Settings, cat: library.Catalog, name: str) -> dict | None:
+    """Everything the progress page shows for one course or book."""
+    c = cat.course_get(name)
+    if not c:
+        return None
+    kind = c["kind"] or "course"
+    counts: dict[str, int] = {}
+    mods: dict[str, list[dict]] = {}
+    for r in cat.course_lessons(name):
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+        note = Path(r["note_path"]) if r["note_path"] else None
+        mods.setdefault(module_of(r["lesson_rel"]) or ("Chapters" if kind == "book" else "Lessons"), []).append({
+            "id": r["id"], "lesson": Path(r["lesson_rel"] or "").stem or r["lesson_rel"], "status": r["status"],
+            "error": (r["error"] or "")[:300], "cost": r["cost_usd"] or 0, "attempts": r["attempts"] or 0,
+            "note": note.relative_to(s.library_dir).as_posix() if note and note.is_relative_to(s.library_dir) else ""})
+    total = sum(counts.values())
+    summary = c["summary_path"]
+    return {"name": name, "kind": kind, "status": c["status"], "counts": counts, "total": total,
+            "done": counts.get("done", 0) + counts.get("skipped", 0), "failed": counts.get("failed", 0),
+            "open": counts.get("queued", 0) + counts.get("running", 0), "cost": c["cost_usd"] or 0,
+            "error": c["error"] or "", "skill": c["skill_name"] or "",
+            "summary": (Path(summary).relative_to(s.library_dir).as_posix()
+                        if summary and Path(summary).is_relative_to(s.library_dir) else ""),
+            "modules": [{"name": m, "lessons": rows, "done": sum(1 for x in rows if x["status"] in ("done", "skipped"))}
+                        for m, rows in mods.items()]}
+
+
+def retry_failed(cat: library.Catalog, name: str) -> int:
+    """Queue every failed lesson of a course again. Finished lessons are never touched."""
+    n = 0
+    for r in cat.course_lessons(name):
+        if r["status"] == "failed" and cat.retry_item(r["id"]):
+            n += 1
+    return n
