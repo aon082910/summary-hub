@@ -21,6 +21,8 @@ Turns videos, courses and books into Markdown study notes and draft Claude skill
 
 Give it Facebook reels and videos, YouTube videos, playlists and channels, or any yt-dlp site, plus downloaded video files, course folders, and EPUB, PDF, DOCX or text books. Short clips are watched (picture and sound), long videos are transcribed with still frames read for slides and on-screen text, and books are split by chapter. Each item becomes one note; courses and books also get a summary page and, when they teach a method, a draft skill that a second model checks line by line.
 
+Search and ask your notes (keyword and meaning search, answers with sources), recipe cards and repair checklists, clip links that open a video at the right moment, merging of near-duplicate notes (you confirm each merge), and Anki and Obsidian flashcards from course and book notes.
+
 AI comes only from your own OpenAI-compatible endpoints (OmniRoute and AI-Hub). A daily spending cap stops the queue when it is reached.
 
 Drop files in the Processing share (courses in Processing/courses/, books in Processing/books/) or paste links in the web UI. Downloaded media is kept until you approve deleting it in the Cleanup page.
@@ -33,6 +35,9 @@ First login: user aon0829. Open the web UI from your local network and enter the
   <Requires>An OpenAI-compatible AI endpoint (OmniRoute and/or AI-Hub) with an API key. Internet access to download videos.</Requires>
   <Date>2026-12-18</Date>
   <Changes>
+### 0.2.0
+Search page with Ask (answers only from your notes, with sources), a search index kept up to date in the background, and an MCP server and Obsidian copy for use on Windows. Better notes: Ingredients and Method for recipes, Tools and a checklist for repairs, clip links that open the video at that step. New Merge page (near-duplicate notes become one best-version note; originals are kept and you confirm each merge) and Flashcards page (Anki .tsv, .csv and Obsidian Markdown). New CLI commands: summary-hub merge, flashcards and upgrade (older notes, opt-in). Everything counts toward the daily budget.
+
 ### 0.1.0
 First release: videos, courses and books to notes; skill drafts with a line-by-line check; web UI with first-login setup code.
   </Changes>
