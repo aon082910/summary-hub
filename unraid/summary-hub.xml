@@ -33,7 +33,7 @@ First login: user aon0829. Open the web UI from your local network and enter the
   <Category>Productivity: Tools:Utilities MediaApp:Video</Category>
   <ExtraSearchTerms>summary summarize notes markdown video youtube facebook reels course book epub pdf transcript ai skill obsidian</ExtraSearchTerms>
   <Requires>An OpenAI-compatible AI endpoint (OmniRoute and/or AI-Hub) with an API key. Internet access to download videos.</Requires>
-  <Date>2026-12-18</Date>
+  <Date>2026-12-19</Date>
   <Changes>
 ### 0.3.0
 Automation: watch YouTube channels and playlists (new uploads are queued), a morning digest note, a Facebook Saved clean-up report, and a running business-ideas note. New pages Watch, Saved and Ideas.
