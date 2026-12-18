@@ -1,0 +1,64 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>summary-hub</Name>
+  <Repository>allornothing/summary-hub:latest</Repository>
+  <Registry>https://hub.docker.com/r/allornothing/summary-hub</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+
+  <Support>https://github.com/aon082910/summary-hub/issues</Support>
+  <Project>https://github.com/aon082910/summary-hub</Project>
+  <TemplateURL>https://raw.githubusercontent.com/aon082910/AoN-Unraid-Apps/main/Summary-Hub/summary-hub.xml</TemplateURL>
+  <ReadMe>https://raw.githubusercontent.com/aon082910/summary-hub/main/README.md</ReadMe>
+  <Icon>https://raw.githubusercontent.com/aon082910/AoN-Unraid-Apps/main/Summary-Hub/icon.png</Icon>
+  <WebUI>http://[IP]:[PORT:20170]/</WebUI>
+  <License>MIT</License>
+
+  <Overview>
+Turns videos, courses and books into Markdown study notes and draft Claude skills, filed in a folder library on your share.
+
+Give it Facebook reels and videos, YouTube videos, playlists and channels, or any yt-dlp site, plus downloaded video files, course folders, and EPUB, PDF, DOCX or text books. Short clips are watched (picture and sound), long videos are transcribed with still frames read for slides and on-screen text, and books are split by chapter. Each item becomes one note; courses and books also get a summary page and, when they teach a method, a draft skill that a second model checks line by line.
+
+AI comes only from your own OpenAI-compatible endpoints (OmniRoute and AI-Hub). A daily spending cap stops the queue when it is reached.
+
+Drop files in the Processing share (courses in Processing/courses/, books in Processing/books/) or paste links in the web UI. Downloaded media is kept until you approve deleting it in the Cleanup page.
+
+First login: user aon0829. Open the web UI from your local network and enter the setup code printed in this container's log, then choose your password. Forgot it? Run "summary-hub reset-password" in the container console and restart.
+  </Overview>
+
+  <Category>Productivity: Tools:Utilities MediaApp:Video</Category>
+  <ExtraSearchTerms>summary summarize notes markdown video youtube facebook reels course book epub pdf transcript ai skill obsidian</ExtraSearchTerms>
+  <Requires>An OpenAI-compatible AI endpoint (OmniRoute and/or AI-Hub) with an API key. Internet access to download videos.</Requires>
+  <Date>2026-12-18</Date>
+  <Changes>
+### 0.1.0
+First release: videos, courses and books to notes; skill drafts with a line-by-line check; web UI with first-login setup code.
+  </Changes>
+  <MinVer>6.1</MinVer>
+  <Description>
+Videos, courses and books to Markdown notes and Claude skills, using your own AI endpoints.
+  </Description>
+
+  <Config Name="WebUI Port" Target="20170" Default="20170" Mode="tcp" Description="Web UI port" Type="Port" Display="always" Required="true" Mask="false">20170</Config>
+  <Config Name="Library (Finished notes)" Target="/library" Default="/mnt/user/AI/Summary-Hub/Finished" Mode="rw" Description="Where finished notes, course and book summaries and skill drafts are filed" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/AI/Summary-Hub/Finished</Config>
+  <Config Name="Processing (inbox)" Target="/processing" Default="/mnt/user/AI/Summary-Hub/Processing" Mode="rw" Description="Drop videos, link lists, courses/ and books/ here; downloads are kept in _work until you approve deleting them" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/AI/Summary-Hub/Processing</Config>
+  <Config Name="Appdata" Target="/config" Default="/mnt/user/appdata/summary-hub" Mode="rw" Description="Catalog database, login data and caches. Keep it on appdata (not an SMB share)" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/summary-hub</Config>
+
+  <Config Name="OmniRoute URL" Target="OMNIROUTE_URL" Default="http://192.168.1.105:20128/v1" Mode="" Description="OpenAI-compatible endpoint for the main model tiers. Use an IP address: .local names may not resolve inside containers" Type="Variable" Display="always" Required="true" Mask="false">http://192.168.1.105:20128/v1</Config>
+  <Config Name="OmniRoute API Key" Target="OMNIROUTE_API_KEY" Default="" Mode="" Description="API key for OmniRoute" Type="Variable" Display="always" Required="true" Mask="true"></Config>
+  <Config Name="AI-Hub URL" Target="AIHUB_URL" Default="http://192.168.1.105:20140/v1" Mode="" Description="OpenAI-compatible endpoint for the free fallback tiers" Type="Variable" Display="always" Required="false" Mask="false">http://192.168.1.105:20140/v1</Config>
+  <Config Name="AI-Hub API Key" Target="AIHUB_API_KEY" Default="" Mode="" Description="API key for AI-Hub" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+
+  <Config Name="Daily budget (USD)" Target="SUMMARY_HUB_DAILY_USD" Default="0.50" Mode="" Description="The queue pauses for the day when this much has been spent" Type="Variable" Display="always" Required="false" Mask="false">0.50</Config>
+  <Config Name="Workers" Target="SUMMARY_HUB_WORKERS" Default="2" Mode="" Description="Items processed at the same time" Type="Variable" Display="always" Required="false" Mask="false">2</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="Unraid's nobody user, so notes stay editable over SMB" Type="Variable" Display="advanced" Required="true" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Unraid's users group" Type="Variable" Display="advanced" Required="true" Mask="false">100</Config>
+  <Config Name="UMASK" Target="UMASK" Default="002" Mode="" Description="File permission mask for new notes" Type="Variable" Display="advanced" Required="false" Mask="false">002</Config>
+  <Config Name="TZ" Target="TZ" Default="America/New_York" Mode="" Description="Timezone for log times" Type="Variable" Display="advanced" Required="false" Mask="false">America/New_York</Config>
+  <Config Name="Skill library (optional)" Target="/skills" Default="" Mode="rw" Description="Optional. Mount a skill library folder here and set SUMMARY_HUB_SKILLS_DIR=/skills to approve skills from the web UI. Otherwise approve on Windows with the CLI" Type="Path" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Skill library path in container" Target="SUMMARY_HUB_SKILLS_DIR" Default="" Mode="" Description="Set to /skills when the skill library is mounted" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Facebook cookies file" Target="SUMMARY_HUB_COOKIES" Default="" Mode="" Description="Optional. Path inside the container to a cookies.txt (for example /config/cookies.txt) for private Facebook videos and group posts. You export and place it yourself; it is a login secret" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Auto skill drafts" Target="SUMMARY_HUB_AUTO_SKILLS" Default="1" Mode="" Description="0 = do not draft a skill automatically after a course or book summary" Type="Variable" Display="advanced" Required="false" Mask="false">1</Config>
+</Container>

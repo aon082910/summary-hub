@@ -1,0 +1,29 @@
+# Summary-Hub on a Raspberry Pi (arm64) or any Docker host.
+#   1. Put the two API keys in a file named .env next to this file (never commit it):
+#        OMNIROUTE_API_KEY=...
+#        AIHUB_API_KEY=...
+#   2. Change the three host folders below.
+#   3. docker compose up -d   then open http://<host>:20170
+#      The first-login setup code is in:  docker compose logs summary-hub
+name: summary-hub
+services:
+  summary-hub:
+    image: allornothing/summary-hub:latest
+    container_name: summary-hub
+    restart: unless-stopped
+    ports:
+      - "20170:20170"
+    environment:
+      OMNIROUTE_API_KEY: ${OMNIROUTE_API_KEY}
+      AIHUB_API_KEY: ${AIHUB_API_KEY}
+      # .local names often do not resolve inside containers; use IP addresses if needed
+      OMNIROUTE_URL: ${OMNIROUTE_URL:-http://aon-pi.local:20128/v1}
+      AIHUB_URL: ${AIHUB_URL:-http://aon-pi.local:20140/v1}
+      SUMMARY_HUB_WORKERS: "2"
+      PUID: "1000"
+      PGID: "1000"
+      TZ: America/New_York
+    volumes:
+      - /mnt/nas/AI/Summary-Hub/Finished:/library
+      - /mnt/nas/AI/Summary-Hub/Processing:/processing
+      - ./config:/config

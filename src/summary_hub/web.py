@@ -1,0 +1,561 @@
+"""Web UI: queue, add links, upload files, library browser, skill review, cleanup approval, settings.
+
+Run with `summary-hub serve` (default port 20170). The same process runs the queue workers in the
+background (watch mode), so one container does everything.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import threading
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from urllib.parse import quote, urlsplit
+
+from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from jinja2 import DictLoader, Environment, select_autoescape
+
+from . import __version__, books, courses, intake, runner, skills, sources
+from .auth import MIN_PASSWORD, USER, Auth
+from .config import Settings, load_settings
+from .library import Catalog
+
+log = logging.getLogger(__name__)
+
+COOKIE = "summary_hub_session"
+PUBLIC = {"/healthz", "/login", "/setup", "/favicon.ico"}
+UPLOAD_EXT = sources.MEDIA_EXT | books.BOOK_INBOX_EXT | {".csv", ".url"}
+MAX_UPLOAD = int(os.environ.get("SUMMARY_HUB_MAX_UPLOAD_MB", "4096")) * 1024 * 1024
+
+
+# -- background workers --------------------------------------------------------
+
+class WorkerControl:
+    """Runs runner.run(watch=True) in a thread; pause stops it after the current items."""
+
+    def __init__(self, s: Settings, workers: int):
+        self.s, self.workers = s, workers
+        self.thread: threading.Thread | None = None
+        self.stop_event = threading.Event()
+        self.started: float | None = None
+
+    @property
+    def running(self) -> bool:
+        return bool(self.thread and self.thread.is_alive())
+
+    def start(self):
+        if self.running:
+            return
+        self.stop_event = threading.Event()
+        self.thread = threading.Thread(target=self._run, name="summary-hub-runner", daemon=True)
+        self.started = time.time()
+        self.thread.start()
+
+    def _run(self):
+        try:
+            runner.run(self.s, workers=self.workers, watch=True, stop=self.stop_event)
+        except Exception:  # noqa: BLE001 - keep the web UI up and show the state
+            log.exception("queue runner stopped with an error")
+
+    def stop(self, wait: float = 0):
+        self.stop_event.set()
+        if wait and self.thread:
+            self.thread.join(wait)
+
+
+# -- templates -----------------------------------------------------------------
+
+BASE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }} - Summary-Hub</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--muted:#667085;--line:#e3e6ec;--accent:#2f6fde;--bad:#c0362c;--ok:#23824a}
+@media (prefers-color-scheme:dark){:root{--bg:#14171c;--card:#1d2128;--ink:#e6e8ec;--muted:#9aa3b2;--line:#2c323c;--accent:#6c9cf0;--bad:#f07167;--ok:#5cc98a}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
+header{display:flex;gap:18px;align-items:center;padding:10px 20px;background:var(--card);border-bottom:1px solid var(--line);flex-wrap:wrap}
+header b{font-size:17px}header a{color:var(--ink);text-decoration:none}header a.on{color:var(--accent);font-weight:600}
+main{max-width:1100px;margin:20px auto;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin-bottom:16px}
+h1{font-size:20px;margin:0 0 12px}h2{font-size:16px;margin:0 0 10px}
+table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;font-size:14px}
+th{color:var(--muted);font-weight:600}.muted{color:var(--muted)}.bad{color:var(--bad)}.ok{color:var(--ok)}
+.stats{display:flex;gap:14px;flex-wrap:wrap}.stat{background:var(--bg);border-radius:8px;padding:8px 14px;min-width:110px}
+.stat b{display:block;font-size:20px}
+input[type=text],input[type=password],textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit}
+button{padding:7px 14px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:#fff;font:inherit;cursor:pointer}
+button.plain{background:transparent;color:var(--accent)}button.danger{background:var(--bad);border-color:var(--bad)}
+form.inline{display:inline}pre.note{white-space:pre-wrap;word-wrap:break-word;font:14px/1.55 ui-monospace,Consolas,monospace;margin:0}
+.msg{padding:8px 12px;border-radius:6px;background:var(--bg);margin-bottom:12px}
+a{color:var(--accent)}
+</style></head><body>
+{% if nav %}<header><b>Summary-Hub</b>
+{% for href, label in [("/", "Queue"), ("/add", "Add"), ("/library", "Library"), ("/skills", "Skills"), ("/cleanup", "Cleanup"), ("/settings", "Settings")] %}
+<a href="{{ href }}" class="{{ 'on' if active == href else '' }}">{{ label }}</a>{% endfor %}
+<form class="inline" method="post" action="/logout" style="margin-left:auto"><button class="plain">Log out</button></form>
+</header>{% endif %}
+<main>{% if msg %}<div class="msg">{{ msg }}</div>{% endif %}{% block body %}{% endblock %}</main></body></html>"""
+
+T = {
+    "base.html": BASE,
+    "login.html": """{% extends "base.html" %}{% block body %}<div class="card" style="max-width:380px;margin:60px auto">
+<h1>Log in</h1><form method="post" action="/login">
+<p><label>User<input type="text" name="user" value="{{ user }}" autocomplete="username"></label></p>
+<p><label>Password<input type="password" name="password" autocomplete="current-password" autofocus></label></p>
+<button>Log in</button></form></div>{% endblock %}""",
+    "setup.html": """{% extends "base.html" %}{% block body %}<div class="card" style="max-width:460px;margin:60px auto">
+<h1>First login</h1>
+<p>Choose the password for <b>{{ user }}</b>. You need the setup code that Summary-Hub printed in its log when it
+started (Unraid: the container's log; Windows: the terminal). This page works only from your local network.</p>
+<form method="post" action="/setup">
+<p><label>Setup code<input type="text" name="code" autocomplete="off" autofocus></label></p>
+<p><label>New password (at least {{ min_len }} characters)<input type="password" name="password" autocomplete="new-password"></label></p>
+<p><label>Password again<input type="password" name="password2" autocomplete="new-password"></label></p>
+<button>Set password</button></form></div>{% endblock %}""",
+    "queue.html": """{% extends "base.html" %}{% block body %}
+<div class="card"><div class="stats">
+{% for k, v in counts %}<div class="stat"><span class="muted">{{ k }}</span><b>{{ v }}</b></div>{% endfor %}
+<div class="stat"><span class="muted">spent today</span><b>${{ "%.4f"|format(spent) }}</b><span class="muted">of ${{ "%.2f"|format(budget) }}</span></div>
+<div class="stat"><span class="muted">workers</span><b class="{{ 'ok' if running else 'bad' }}">{{ "running" if running else "paused" }}</b></div>
+</div>
+<p style="margin:12px 0 0"><form class="inline" method="post" action="/worker/{{ 'pause' if running else 'resume' }}">
+<button class="plain">{{ "Pause after current items" if running else "Resume" }}</button></form>
+<span class="muted">{{ due }} due now, {{ later }} waiting to retry.</span></p></div>
+{% if groups %}<div class="card"><h2>Courses and books</h2><table><tr><th>Name</th><th>Kind</th><th>Status</th><th>Parts</th><th>Cost</th></tr>
+{% for g in groups %}<tr><td>{% if g.summary %}<a href="/library?path={{ g.summary|urlq }}">{{ g.name }}</a>{% else %}{{ g.name }}{% endif %}</td>
+<td>{{ g.kind }}</td><td>{{ g.status }}</td><td>{{ g.parts }}</td><td>{{ "$%.4f"|format(g.cost) if g.cost else "" }}</td></tr>{% endfor %}</table></div>{% endif %}
+<div class="card"><h2>Recent items</h2><table><tr><th>#</th><th>Status</th><th>Item</th><th></th></tr>
+{% for r in rows %}<tr><td>{{ r.id }}</td><td class="{{ 'bad' if r.status == 'failed' else ('ok' if r.status == 'done' else '') }}">{{ r.status }}</td>
+<td>{% if r.note %}<a href="/library?path={{ r.note|urlq }}">{{ r.label }}</a>{% else %}{{ r.label }}{% endif %}
+{% if r.error %}<div class="muted">{{ r.error }}</div>{% endif %}</td>
+<td>{% if r.status == 'failed' %}<form class="inline" method="post" action="/items/{{ r.id }}/retry"><button class="plain">Retry</button></form>{% endif %}</td></tr>{% endfor %}
+</table></div>{% endblock %}""",
+    "add.html": """{% extends "base.html" %}{% block body %}
+<div class="card"><h1>Add links</h1><form method="post" action="/add">
+<p>One link per line (videos, reels, YouTube playlists or channels). Text or CSV with links in it works too.</p>
+<textarea name="links" rows="8" placeholder="https://www.youtube.com/watch?v=..."></textarea>
+<p><label><input type="checkbox" name="force" value="1"> Process again even if already done</label></p>
+<button>Add to queue</button></form></div>
+<div class="card"><h1>Upload files</h1><form method="post" action="/upload" enctype="multipart/form-data">
+<p>Videos, audio, books (EPUB, PDF, DOCX) or link lists. They are saved in the Processing folder and picked up within a minute.
+Markdown and text files are treated as books only when "Book" is ticked.</p>
+<input type="file" name="files" multiple>
+<p><label><input type="checkbox" name="as_book" value="1"> Book</label></p>
+<button>Upload</button></form>
+<p class="muted">For a course, copy its folder into <code>Processing/courses/</code> on the share.</p></div>{% endblock %}""",
+    "library.html": """{% extends "base.html" %}{% block body %}<div class="card">
+<h1>{% for name, rel in crumbs %}{% if not loop.first %} / {% endif %}<a href="/library?path={{ rel|urlq }}">{{ name }}</a>{% endfor %}</h1>
+{% if entries is not none %}<table>{% for e in entries %}<tr><td>{{ "📁" if e.dir else "📄" }}
+<a href="/library?path={{ e.rel|urlq }}">{{ e.name }}</a></td><td class="muted">{{ e.info }}</td></tr>{% endfor %}
+{% if not entries %}<tr><td class="muted">empty</td></tr>{% endif %}</table>
+{% else %}<pre class="note">{{ text }}</pre>{% endif %}</div>{% endblock %}""",
+    "skills.html": """{% extends "base.html" %}{% block body %}<div class="card"><h1>Skill drafts</h1>
+<p class="muted">{% if skills_dir %}Approve copies a draft into <code>{{ skills_dir }}</code> and adds it to INDEX.md.
+{% else %}No skill library is mounted here, so approve from Windows: <code>summary-hub skill approve &lt;name&gt; --to "D:\\AI Skills"</code>
+(or set SUMMARY_HUB_SKILLS_DIR / mount /skills).{% endif %}</p>
+<table><tr><th>Name</th><th>From</th><th>Steps</th><th>Check</th><th></th></tr>
+{% for d in drafts %}<tr><td><a href="/skills/{{ d.name|urlq }}">{{ d.name }}</a></td><td>{{ d.source }}</td><td>{{ d.steps_kept }}</td>
+<td>{% if d.problems %}<span class="bad">{{ d.problems|join("; ") }}</span>{% else %}<span class="ok">ok</span>, {{ d.steps_dropped|length }} dropped{% endif %}</td>
+<td>{% if skills_dir and not d.problems %}<form class="inline" method="post" action="/skills/{{ d.name|urlq }}/approve"><button>Approve</button></form>{% endif %}</td></tr>{% endfor %}
+{% if not drafts %}<tr><td class="muted" colspan="5">no drafts</td></tr>{% endif %}</table></div>{% endblock %}""",
+    "skill.html": """{% extends "base.html" %}{% block body %}<div class="card"><h1>{{ name }}</h1>
+{% if problems %}<p class="bad">Cannot be approved: {{ problems|join("; ") }}</p>{% endif %}
+{% if dropped %}<h2>Dropped by the check</h2><ul>{% for d in dropped %}<li>{{ d.step }} <span class="muted">({{ d.why }})</span></li>{% endfor %}</ul>{% endif %}
+{% if unchecked %}<h2 class="bad">Not checked</h2><ul>{% for d in unchecked %}<li>{{ d.step }}</li>{% endfor %}</ul>{% endif %}
+<h2>SKILL.md</h2><pre class="note">{{ text }}</pre>
+{% if skills_dir and not problems %}<form method="post" action="/skills/{{ name|urlq }}/approve"><p><label><input type="checkbox" name="replace" value="1"> Replace a version Summary-Hub made before</label></p><button>Approve</button></form>{% endif %}
+</div>{% endblock %}""",
+    "cleanup.html": """{% extends "base.html" %}{% block body %}<div class="card"><h1>Downloaded media waiting for deletion</h1>
+<p class="muted">Summary-Hub keeps every file it downloaded until you approve deleting it. Your own files are never deleted.</p>
+<form method="post" action="/cleanup"><table><tr><th></th><th>#</th><th>Size</th><th>File</th></tr>
+{% for r in rows %}<tr><td><input type="checkbox" name="ids" value="{{ r.id }}"></td><td>{{ r.id }}</td><td>{{ "%.1f"|format(r.mb) }} MB</td><td>{{ r.path }}</td></tr>{% endfor %}
+{% if not rows %}<tr><td colspan="4" class="muted">nothing waiting</td></tr>{% endif %}</table>
+{% if rows %}<p>Total {{ "%.1f"|format(total) }} MB. <button class="danger">Delete the ticked files</button></p>{% endif %}</form></div>{% endblock %}""",
+    "settings.html": """{% extends "base.html" %}{% block body %}<div class="card"><h1>Settings</h1><table>
+{% for k, v in info %}<tr><th>{{ k }}</th><td>{{ v }}</td></tr>{% endfor %}</table>
+<p class="muted">Settings come from environment variables (see the README). API keys are never shown.</p></div>
+<div class="card"><h2>Model tiers</h2><table>{% for t, refs in tiers %}<tr><th>{{ t }}</th><td>{{ refs }}</td></tr>{% endfor %}</table></div>
+<div class="card" style="max-width:460px"><h2>Change password</h2><form method="post" action="/password">
+<p><label>Current password<input type="password" name="old" autocomplete="current-password"></label></p>
+<p><label>New password (at least {{ min_len }} characters)<input type="password" name="new" autocomplete="new-password"></label></p>
+<p><label>New password again<input type="password" name="new2" autocomplete="new-password"></label></p>
+<button>Change password</button></form></div>{% endblock %}""",
+}
+
+_env = Environment(loader=DictLoader(T), autoescape=select_autoescape(default=True, default_for_string=True))
+_env.filters["urlq"] = lambda v: quote(str(v), safe="")
+
+
+def page(template: str, request: Request, status: int = 200, **ctx) -> HTMLResponse:
+    ctx.setdefault("nav", True)
+    ctx.setdefault("msg", request.query_params.get("msg", ""))
+    ctx.setdefault("active", request.url.path)
+    ctx.setdefault("title", template.split(".")[0].capitalize())
+    return HTMLResponse(_env.get_template(template).render(**ctx), status_code=status)
+
+
+def back(path: str, msg: str = "") -> RedirectResponse:
+    return RedirectResponse(path + (f"?msg={quote(msg)}" if msg else ""), status_code=303)
+
+
+# -- app -----------------------------------------------------------------------
+
+def create_app(s: Settings | None = None, *, start_worker: bool = True, workers: int | None = None) -> FastAPI:
+    s = s or load_settings()
+    auth = Auth(s.data_dir / "auth.json")
+    control = WorkerControl(s, workers or int(os.environ.get("SUMMARY_HUB_WORKERS", "2")))
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        if auth.setup_code:
+            print(f"FIRST LOGIN: open the web UI from your local network and use setup code "
+                  f"{auth.setup_code} to choose the password for user {USER}", flush=True)
+        if start_worker and os.environ.get("SUMMARY_HUB_START_PAUSED") != "1":
+            control.start()
+        yield
+        control.stop(wait=5)
+
+    app = FastAPI(title="Summary-Hub", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None,
+                  openapi_url=None)
+    app.state.s, app.state.auth, app.state.control = s, auth, control
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        if request.method == "POST":           # CSRF: a form from another site is refused
+            origin = request.headers.get("origin")
+            if origin and origin != "null" and urlsplit(origin).netloc != request.headers.get("host"):
+                return PlainTextResponse("cross-site request refused", status_code=403)
+        path = request.url.path
+        if path not in PUBLIC and not auth.check_session(request.cookies.get(COOKIE)):
+            if request.method != "GET":
+                return PlainTextResponse("log in first", status_code=401)
+            return RedirectResponse("/setup" if not auth.has_password() else "/login", status_code=303)
+        resp: Response = await call_next(request)
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "same-origin")
+        resp.headers.setdefault("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:")
+        return resp
+
+    def client(request: Request) -> str | None:
+        return request.client.host if request.client else None   # never X-Forwarded-For
+
+    def set_session(resp: Response, token: str, request: Request) -> Response:
+        resp.set_cookie(COOKIE, token, httponly=True, samesite="strict", max_age=14 * 86400,
+                        secure=request.url.scheme == "https", path="/")
+        return resp
+
+    # -- public --
+    @app.get("/healthz")
+    def healthz():
+        return JSONResponse({"ok": True, "version": __version__, "worker": control.running})
+
+    @app.get("/favicon.ico")
+    def favicon():
+        return Response(status_code=204)
+
+    @app.get("/setup")
+    def setup_form(request: Request):
+        if auth.has_password():
+            return RedirectResponse("/login", status_code=303)
+        return page("setup.html", request, nav=False, title="First login", user=USER, min_len=MIN_PASSWORD)
+
+    @app.post("/setup")
+    def setup(request: Request, code: str = Form(""), password: str = Form(""), password2: str = Form("")):
+        if auth.locked(client(request)):
+            return page("setup.html", request, 429, nav=False, user=USER, min_len=MIN_PASSWORD,
+                        msg="too many tries; wait 5 minutes")
+        if password != password2:
+            return page("setup.html", request, 400, nav=False, user=USER, min_len=MIN_PASSWORD,
+                        msg="the two passwords are not the same")
+        if err := auth.claim(code, password, client(request)):
+            return page("setup.html", request, 400, nav=False, user=USER, min_len=MIN_PASSWORD, msg=err)
+        print(f"password set for {USER} from {client(request)}", flush=True)
+        return set_session(back("/", "password set"), auth.make_session(), request)
+
+    @app.get("/login")
+    def login_form(request: Request):
+        if not auth.has_password():
+            return RedirectResponse("/setup", status_code=303)
+        return page("login.html", request, nav=False, title="Log in", user=USER)
+
+    @app.post("/login")
+    def login(request: Request, user: str = Form(""), password: str = Form("")):
+        token = auth.login(user, password, client(request))
+        if not token:
+            msg = "too many tries; wait 5 minutes" if auth.locked(client(request)) else "wrong user or password"
+            return page("login.html", request, 401, nav=False, user=user, msg=msg)
+        return set_session(back("/"), token, request)
+
+    # -- signed in --
+    @app.post("/logout")
+    def logout():
+        resp = back("/login")
+        resp.delete_cookie(COOKIE, path="/")
+        return resp
+
+    @app.get("/")
+    def queue(request: Request):
+        cat = Catalog(s.catalog_path)
+        try:
+            rows = cat.rows()
+            counts: dict[str, int] = {}
+            for r in rows:
+                counts[r["status"]] = counts.get(r["status"], 0) + 1
+            recent = [{"id": r["id"], "status": r["status"], "note": _rel(s, r["note_path"]),
+                       "label": (r["title_hint"] or Path(r["source"]).name if not sources.is_url(r["source"])
+                                 else r["title_hint"] or r["source"])[:110],
+                       "error": (r["error"] or "")[:220] if r["status"] in ("failed", "queued") else ""}
+                      for r in reversed(rows[-40:])]
+            groups = []
+            for c in cat.courses():
+                lessons = cat.course_lessons(c["name"])
+                done = sum(1 for x in lessons if x["status"] == "done")
+                groups.append({"name": c["name"], "kind": c["kind"] or "course", "status": c["status"],
+                               "parts": f"{done}/{len(lessons)}", "cost": c["cost_usd"] or 0,
+                               "summary": _rel(s, c["summary_path"])})
+            due, later = cat.pending_count()
+            order = ["queued", "running", "done", "skipped", "failed"]
+            return page("queue.html", request, title="Queue", rows=recent, groups=groups,
+                        counts=[(k, counts.get(k, 0)) for k in order], spent=cat.spent_today(),
+                        budget=s.daily_usd_max, running=control.running, due=due, later=later)
+        finally:
+            cat.close()
+
+    @app.post("/worker/{action}")
+    def worker(action: str):
+        if action == "pause":
+            control.stop()
+            return back("/", "workers stop after the items they are doing")
+        control.start()
+        return back("/", "workers started")
+
+    @app.post("/items/{item_id}/retry")
+    def retry(item_id: int):
+        cat = Catalog(s.catalog_path)
+        try:
+            row = cat.get(item_id)
+            if not row or row["status"] != "failed":
+                return back("/", "only failed items can be retried")
+            cat.update(item_id, status="queued", attempts=0, next_try=None, error=None)
+        finally:
+            cat.close()
+        return back("/", f"item {item_id} queued again")
+
+    @app.get("/add")
+    def add_form(request: Request):
+        return page("add.html", request, title="Add")
+
+    @app.post("/add")
+    def add(links: str = Form(""), force: str = Form("")):
+        items: list[tuple[str, str]] = []
+        for url, title in intake.read_link_list(links):
+            if not sources.is_url(url):
+                continue            # the web form takes links only, never server file paths
+            if intake.is_playlist(url):
+                try:
+                    items += intake.expand_playlist(url)
+                except Exception as e:  # noqa: BLE001
+                    return back("/add", f"playlist failed: {e}"[:300])
+            else:
+                items.append((url, title))
+        if not items:
+            return back("/add", "no links found")
+        cat = Catalog(s.catalog_path)
+        try:
+            res = intake.enqueue_many(cat, items, "web", force=bool(force))
+        finally:
+            cat.close()
+        return back("/", f"added: {res}")
+
+    @app.post("/upload")
+    async def upload(files: list[UploadFile] = File(...), as_book: str = Form("")):
+        saved, refused = [], []
+        for f in files:
+            name = Path(f.filename or "").name.strip()
+            suffix = Path(name).suffix.lower()
+            if not name or name.startswith((".", "_")) or suffix not in UPLOAD_EXT:
+                refused.append(name or "?")
+                continue
+            folder = s.processing_dir / ("books" if as_book or suffix in books.BOOK_EXT else "")
+            folder.mkdir(parents=True, exist_ok=True)
+            dest = _free_name(folder / name)
+            part = dest.with_name("_" + dest.name + ".part")   # '_' files are skipped by the inbox scan
+            size = 0
+            with part.open("wb") as out:
+                while chunk := await f.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > MAX_UPLOAD:
+                        break
+                    out.write(chunk)
+            if size > MAX_UPLOAD:
+                part.unlink(missing_ok=True)
+                refused.append(f"{name} (too big)")
+                continue
+            part.replace(dest)
+            saved.append(dest.name)
+        msg = f"saved {len(saved)} file(s); they are picked up within a minute"
+        if refused:
+            msg += "; refused: " + ", ".join(refused)
+        return back("/", msg)
+
+    @app.get("/library")
+    def library_view(request: Request, path: str = ""):
+        root = s.library_dir.resolve()
+        target = _safe_path(root, path)
+        if target is None or not target.exists():
+            return page("library.html", request, 404, title="Library", crumbs=[("Library", "")],
+                        entries=[], msg="not found")
+        rel = target.relative_to(root).as_posix() if target != root else ""
+        crumbs = [("Library", "")]
+        acc = []
+        for part in [p for p in rel.split("/") if p]:
+            acc.append(part)
+            crumbs.append((part, "/".join(acc)))
+        if target.is_dir():
+            entries = []
+            for p in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), courses.natural_key(Path(p.name)))):
+                if p.name.startswith("."):
+                    continue
+                info = "" if p.is_dir() else f"{p.stat().st_size / 1024:.1f} KB"
+                entries.append({"name": p.name, "rel": p.relative_to(root).as_posix(), "dir": p.is_dir(),
+                                "info": info})
+            return page("library.html", request, title="Library", crumbs=crumbs, entries=entries)
+        if target.suffix.lower() not in (".md", ".txt", ".json"):
+            return page("library.html", request, 415, title="Library", crumbs=crumbs, entries=None,
+                        text="(this file type is not shown here)")
+        text = target.read_text(encoding="utf-8", errors="replace")[:400_000]
+        return page("library.html", request, title=target.stem, crumbs=crumbs, entries=None, text=text)
+
+    @app.get("/skills")
+    def skills_list(request: Request):
+        drafts = []
+        for d in skills.list_drafts(s):
+            d["problems"] = skills.check_draft(Path(d["path"]))
+            drafts.append(d)
+        return page("skills.html", request, title="Skills", drafts=drafts, skills_dir=s.skills_dir)
+
+    @app.get("/skills/{name}")
+    def skill_view(request: Request, name: str):
+        folder = _draft(s, name)
+        if folder is None:
+            return back("/skills", "no such draft")
+        rep = json.loads((folder / "_build.json").read_text(encoding="utf-8")) if (folder / "_build.json").exists() else {}
+        return page("skill.html", request, title=name, name=name, text=(folder / "SKILL.md").read_text(encoding="utf-8"),
+                    problems=skills.check_draft(folder), dropped=rep.get("steps_dropped", []),
+                    unchecked=rep.get("unchecked", []), skills_dir=s.skills_dir, active="/skills")
+
+    @app.post("/skills/{name}/approve")
+    def skill_approve(name: str, replace: str = Form("")):
+        if s.skills_dir is None:
+            return back("/skills", "no skill library is set up here")
+        if _draft(s, name) is None:
+            return back("/skills", "no such draft")
+        try:
+            dst = skills.approve(s, name, s.skills_dir, replace=bool(replace))
+        except (ValueError, FileExistsError) as e:
+            return back("/skills", f"not approved: {e}")
+        return back("/skills", f"approved: {dst}")
+
+    @app.get("/cleanup")
+    def cleanup_list(request: Request):
+        cat = Catalog(s.catalog_path)
+        try:
+            rows = []
+            for r in cat.rows("cleanup='pending' and media_path is not null"):
+                p = Path(r["media_path"])
+                folder = p.parent if p.parent.name.startswith("item-") else None
+                files = [f for f in folder.rglob("*") if f.is_file()] if folder and folder.exists() else \
+                    ([p] if p.exists() else [])
+                rows.append({"id": r["id"], "path": str(p), "mb": sum(f.stat().st_size for f in files) / 1e6})
+        finally:
+            cat.close()
+        return page("cleanup.html", request, title="Cleanup", rows=rows, total=sum(r["mb"] for r in rows))
+
+    @app.post("/cleanup")
+    def cleanup(ids: list[int] = Form(default=[])):
+        cat = Catalog(s.catalog_path)
+        deleted = 0
+        try:
+            for r in cat.rows("cleanup='pending' and media_path is not null"):
+                if r["id"] not in set(ids):
+                    continue
+                p = Path(r["media_path"])
+                folder = p.parent
+                # only folders Summary-Hub made in its own work area are removed
+                if folder.name.startswith("item-") and folder.parent.resolve() == s.work_dir.resolve():
+                    shutil.rmtree(folder, ignore_errors=True)
+                    cat.update(r["id"], cleanup="deleted")
+                    deleted += 1
+        finally:
+            cat.close()
+        return back("/cleanup", f"deleted {deleted} download(s)")
+
+    @app.get("/settings")
+    def settings_view(request: Request):
+        info = [("version", __version__), ("library", s.library_dir), ("processing", s.processing_dir),
+                ("data", s.data_dir), ("skill library", s.skills_dir or "(not set)"),
+                ("daily budget", f"${s.daily_usd_max:.2f}"), ("workers", control.workers),
+                ("auto skill drafts", "on" if s.auto_skill_drafts else "off")]
+        info += [(f"endpoint {k}", f"{v} (key {'set' if s.keys.get(k) else 'MISSING'})") for k, v in s.endpoints.items()]
+        tiers = [(t, " → ".join(f"{r.endpoint}:{r.model}" for r in refs)) for t, refs in s.tiers.items()]
+        return page("settings.html", request, title="Settings", info=info, tiers=tiers, min_len=MIN_PASSWORD)
+
+    @app.post("/password")
+    def password(old: str = Form(""), new: str = Form(""), new2: str = Form("")):
+        if new != new2:
+            return back("/settings", "the two new passwords are not the same")
+        if err := auth.change_password(old, new):
+            return back("/settings", err)
+        resp = back("/login", "password changed; log in again")
+        resp.delete_cookie(COOKIE, path="/")
+        return resp
+
+    return app
+
+
+def _rel(s: Settings, path: str | None) -> str:
+    """Path of a note relative to the library (for links), or '' when outside it."""
+    if not path:
+        return ""
+    try:
+        return Path(path).resolve().relative_to(s.library_dir.resolve()).as_posix()
+    except (ValueError, OSError):
+        return ""
+
+
+def _safe_path(root: Path, rel: str) -> Path | None:
+    """Resolve rel inside root; None when it points outside (../, absolute paths, links)."""
+    try:
+        target = (root / rel.lstrip("/\\")).resolve()
+    except (OSError, ValueError):
+        return None
+    if target != root and root not in target.parents:
+        return None
+    return target
+
+
+def _draft(s: Settings, name: str) -> Path | None:
+    root = skills.drafts_dir(s).resolve()
+    folder = _safe_path(root, name)
+    if folder is None or folder == root or folder.parent != root or not (folder / "SKILL.md").exists():
+        return None
+    return folder
+
+
+def _free_name(path: Path) -> Path:
+    n = 2
+    out = path
+    while out.exists():
+        out = path.with_name(f"{path.stem} {n}{path.suffix}")
+        n += 1
+    return out
+
+
+def serve(host: str = "0.0.0.0", port: int = 20170, workers: int | None = None) -> None:
+    import uvicorn
+    app = create_app(workers=workers)
+    uvicorn.run(app, host=host, port=port, log_level="info", proxy_headers=False, server_header=False)

@@ -1,0 +1,250 @@
+"""Skill builder: notes -> draft SKILL.md -> step check against sources -> approve into the skill library.
+
+Drafts live in <library>/skills/_drafts/<name>/. Nothing reaches the skill library until Joseph runs
+`summary-hub skill approve <name>`.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import shutil
+from datetime import datetime, timezone
+from pathlib import Path
+
+import yaml
+
+from . import courses, library, prompts
+from .ai import AIClient, AIError, nonce
+from .config import Settings, cost_usd
+
+log = logging.getLogger(__name__)
+
+NAME_RE = re.compile(r"[^a-z0-9-]+")
+NOTES_LIMIT = 50000
+
+
+def slug(name: str) -> str:
+    s = NAME_RE.sub("-", (name or "").lower()).strip("-")
+    return re.sub(r"-{2,}", "-", s)[:50].strip("-") or "summary-hub-skill"
+
+
+def drafts_dir(s: Settings) -> Path:
+    return s.library_dir / "skills" / "_drafts"
+
+
+def notes_from_paths(paths: list[Path]) -> tuple[str, list[str]]:
+    """Read study notes (files or folders of .md) without their transcripts."""
+    files: list[Path] = []
+    for p in paths:
+        if p.is_dir():
+            files += sorted((f for f in p.rglob("*.md") if not f.name.startswith("_")), key=courses.natural_key)
+        elif p.suffix.lower() == ".md":
+            files.append(p)
+    parts, refs = [], []
+    for f in files:
+        front, body = courses._read_note(f)
+        title = str(front.get("title") or f.stem)
+        refs.append(f"{title} ({front.get('source') or f.name})")
+        parts.append(f"### Note: {title}\n{body}")
+    text = "\n\n".join(parts)
+    if len(text) > NOTES_LIMIT:
+        per = max(1000, NOTES_LIMIT // max(1, len(parts)))
+        text = "\n\n".join(p[:per] for p in parts)
+    return text, refs
+
+
+def build(s: Settings, ai: AIClient, *, source: str, notes: str, refs: list[str],
+          name: str | None = None) -> tuple[Path, dict]:
+    """Write a draft skill. Returns (draft folder, report)."""
+    if not notes.strip():
+        raise ValueError("no notes to build a skill from")
+    spent = 0.0
+    data, res = ai.chat_json("skill", [{"role": "user", "content": prompts.SKILL.format(
+        source=source, notes=notes, nonce=nonce())}], max_tokens=6000)
+    spent += cost_usd(s, res.model, res.usage)
+    steps = [str(x).strip() for x in data.get("steps") or [] if str(x).strip()]
+    if not steps:
+        raise AIError("the skill model returned no steps")
+    # every claim is checked: steps, gotchas and "when not to use" lines
+    lines = [("steps", x) for x in steps]
+    for key in ("gotchas", "when_not"):
+        lines += [(key, str(x).strip()) for x in data.get(key) or [] if str(x).strip()]
+    checks, vmodel, vusd = verify(s, ai, [t for _, t in lines], notes)
+    spent += vusd
+    supported = {}
+    for c in checks.get("checks", []):
+        if isinstance(c, dict):
+            try:
+                supported[int(c.get("step"))] = c
+            except (TypeError, ValueError):
+                pass
+    kept: dict[str, list[str]] = {"steps": [], "gotchas": [], "when_not": []}
+    dropped, unchecked = [], []
+    for i, (key, text) in enumerate(lines, 1):
+        c = supported.get(i)
+        if c is None:
+            unchecked.append({"part": key, "step": text})
+            kept[key].append(text)
+        elif c.get("supported", True) not in (False, "false", "no"):
+            kept[key].append(text)
+        else:
+            dropped.append({"part": key, "step": text, "why": str(c.get("why", ""))})
+    data.update(kept)
+    skill_name = slug(name or data.get("name") or source)
+    folder = drafts_dir(s) / skill_name
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text(render_skill(skill_name, data, refs), encoding="utf-8", newline="\n")
+    report = {"name": skill_name, "source": source, "built": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+              "writer_model": res.model, "check_model": vmodel, "steps_kept": len(kept["steps"]),
+              "steps_dropped": dropped, "unchecked": unchecked, "sources": refs, "cost_usd": round(spent, 6)}
+    (folder / "_build.json").write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
+    return folder, report
+
+
+VERIFY_BATCH = 12
+
+
+def verify(s: Settings, ai: AIClient, steps: list[str], notes: str) -> tuple[dict, str, float]:
+    """Second model checks each line against the notes, in small batches so the answer is never cut off.
+
+    Lines of a batch that fails twice get no check; the draft then lists them as unchecked and
+    `skill approve` refuses it until it is built again.
+    """
+    checks, models, usd = [], [], 0.0
+    for start in range(0, len(steps), VERIFY_BATCH):
+        batch = steps[start:start + VERIFY_BATCH]
+        numbered = "\n".join(f"{i}. {st}" for i, st in enumerate(batch, start + 1))
+        for attempt in (1, 2):
+            try:
+                data, res = ai.chat_json("writer", [{"role": "user", "content": prompts.VERIFY.format(
+                    steps=numbered, notes=notes, nonce=nonce())}], max_tokens=4000)
+            except AIError as e:
+                log.warning("skill check of lines %d-%d failed (try %d): %s",
+                            start + 1, start + len(batch), attempt, e)
+                continue
+            usd += cost_usd(s, res.model, res.usage)
+            models.append(res.model)
+            checks += [c for c in data.get("checks", []) if isinstance(c, dict)]
+            break
+    model = ", ".join(sorted(set(models))) or "unchecked"
+    return {"checks": checks}, model, usd
+
+
+def _yaml_str(v: str) -> str:
+    return yaml.safe_dump(v, allow_unicode=True, width=10_000).strip().removesuffix("...").strip()
+
+
+def render_skill(name: str, data: dict, refs: list[str]) -> str:
+    desc = re.sub(r"\s+", " ", str(data.get("description") or "")).strip()[:400]
+    out = ["---", f"name: {name}", f"description: {_yaml_str(desc)}", "---", "",
+           f"# {data.get('title') or name}", ""]
+    if data.get("overview"):
+        out += [str(data["overview"]).strip(), ""]
+    out += ["## Steps", ""] + [f"{i}. {re.sub(r'^[0-9]+[.)] *', '', st)}" for i, st in enumerate(data["steps"], 1)]
+    out.append("")
+    gotchas = [str(g) for g in data.get("gotchas") or [] if str(g).strip()]
+    if gotchas:
+        out += ["## Gotchas", ""] + [f"- {g}" for g in gotchas] + [""]
+    when_not = [str(g) for g in data.get("when_not") or [] if str(g).strip()]
+    if when_not:
+        out += ["## When not to use", ""] + [f"- {g}" for g in when_not] + [""]
+    out += ["## Sources", "", "Built by Summary-Hub from these notes:", ""] + [f"- {r}" for r in refs]
+    return "\n".join(out).rstrip() + "\n"
+
+
+def build_from_course(s: Settings, ai: AIClient, cat: library.Catalog, course: str,
+                      name: str | None = None) -> tuple[Path, dict]:
+    """Build a draft skill from a course's lesson notes or a book's chapter notes."""
+    kind = courses.kind_of(cat, course)
+    folder = courses.folder_for(s, cat, course)
+    if not folder.is_dir():
+        raise ValueError(f"no notes for {kind} {course!r} in {folder}")
+    notes, refs = notes_from_paths([folder])
+    summary = folder / courses.summary_name(kind)
+    if summary.exists():
+        _, body = courses._read_note(summary)
+        notes = f"### {kind.capitalize()} summary\n{body}\n\n{notes}"
+    out, report = build(s, ai, source=f"{kind}: {course}", notes=notes, refs=refs, name=name)
+    if cat.course_get(course):
+        cat.course_update(course, skill_name=report["name"])
+    return out, report
+
+
+def list_drafts(s: Settings) -> list[dict]:
+    out = []
+    root = drafts_dir(s)
+    for d in sorted(root.iterdir()) if root.is_dir() else []:
+        rep = d / "_build.json"
+        if rep.exists():
+            out.append(json.loads(rep.read_text(encoding="utf-8")) | {"path": str(d)})
+    return out
+
+
+def check_draft(folder: Path) -> list[str]:
+    """Format problems that would stop the skill from loading."""
+    problems = []
+    md = folder / "SKILL.md"
+    if not md.exists():
+        return ["SKILL.md missing"]
+    text = md.read_text(encoding="utf-8")
+    if not text.startswith("---"):
+        return ["no frontmatter"]
+    front = yaml.safe_load(text[3:text.find("\n---", 3)]) or {}
+    if front.get("name") != folder.name:
+        problems.append(f"name {front.get('name')!r} does not match folder {folder.name!r}")
+    if not 20 <= len(str(front.get("description", ""))) <= 1024:
+        problems.append("description must be 20-1024 characters")
+    if "## Steps" not in text:
+        problems.append("no Steps section")
+    rep = folder / "_build.json"
+    if rep.exists():
+        report = json.loads(rep.read_text(encoding="utf-8"))
+        if report.get("unchecked") or report.get("check_model") == "unchecked":
+            problems.append(f"{len(report.get('unchecked') or [])} line(s) were never checked against the notes; "
+                            "run skill build again")
+    return problems
+
+
+def approve(s: Settings, name: str, skills_dir: Path, *, replace: bool = False) -> Path:
+    """Copy a checked draft into the skill library, with _source.json and an INDEX.md line."""
+    src = drafts_dir(s) / name
+    if not src.is_dir():
+        raise ValueError(f"no draft named {name!r}")
+    problems = check_draft(src)
+    if problems:
+        raise ValueError("draft has problems: " + "; ".join(problems))
+    dst = skills_dir / name
+    if dst.exists():
+        mine = (dst / "_source.json").exists() and json.loads(
+            (dst / "_source.json").read_text(encoding="utf-8")).get("author") == "Summary-Hub"
+        if not (replace and mine):
+            raise ValueError(f"{dst} already exists" + ("" if mine else " and was not made by Summary-Hub"))
+        shutil.rmtree(dst)
+    dst.mkdir(parents=True)
+    shutil.copy2(src / "SKILL.md", dst / "SKILL.md")
+    report = json.loads((src / "_build.json").read_text(encoding="utf-8"))
+    (dst / "_source.json").write_text(json.dumps({
+        "slug": name, "name": name, "source_url": report.get("source", ""), "author": "Summary-Hub",
+        "grade": "-", "saved_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "files": ["SKILL.md"], "sources": report.get("sources", [])}, indent=1, ensure_ascii=False), encoding="utf-8")
+    _index_line(skills_dir, name, (src / "SKILL.md").read_text(encoding="utf-8"))
+    return dst
+
+
+def _index_line(skills_dir: Path, name: str, skill_md: str) -> None:
+    index = skills_dir / "INDEX.md"
+    if not index.exists():
+        return
+    front = yaml.safe_load(skill_md[3:skill_md.find("\n---", 3)]) or {}
+    desc = str(front.get("description", ""))
+    line = f"- [{name}]({name}/SKILL.md) [-] {name} - {desc[:150]}{'…' if len(desc) > 150 else ''}"
+    text = index.read_text(encoding="utf-8")
+    lines = [ln for ln in text.splitlines() if not ln.startswith(f"- [{name}](")]
+    head = "## summary-hub"
+    if head not in lines:
+        lines += ["", head]
+    lines.insert(lines.index(head) + 1, line)
+    index.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")

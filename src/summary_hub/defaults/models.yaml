@@ -1,0 +1,48 @@
+# Summary-Hub model tiers (draft, 2026-12-17). Tested through OmniRoute on the Pi; see PLAN.md section 3.
+# Keys come from env vars OMNIROUTE_API_KEY and AIHUB_API_KEY. Never put keys in this file.
+# Each tier tries models in order and moves on after 429, 5xx or timeout.
+
+endpoints:
+  omniroute: http://aon-pi.local:20128/v1
+  aihub: http://aon-pi.local:20140/v1      # aon-server.local:20140 is the Unraid copy
+
+# OmniRoute combos (created 2026-12-17, change their order in the dashboard):
+#   summary-video = gemini-3.1-flash-lite -> gemini-3.8-flash
+#   summary-text  = deepseek-flash -> gemini-3.1-flash-lite -> nvidia nemotron-3-ultra
+#   summary-skill = deepseek-v4-pro -> deepseek-flash
+tiers:
+  video:        # watch short clips (inline video under about 3 MB)
+    - {endpoint: omniroute, model: summary-video, max_tokens: 4000, timeout_s: 240}
+  stt:          # speech to text, /audio/transcriptions, needs language field
+    - {endpoint: omniroute, model: cohere/cohere-transcribe-03-2026}
+    - {endpoint: omniroute, model: mistral/voxtral-mini-transcribe-3}
+    - {endpoint: local, model: faster-whisper-small-int8}
+  vision:       # keyframes, slides, on-screen text
+    - {endpoint: omniroute, model: gemini/gemini-3.1-flash-lite, max_tokens: 3000}
+    - {endpoint: omniroute, model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b}   # not tested
+  writer:       # per-video, lesson and chapter notes
+    - {endpoint: omniroute, model: summary-text}
+    - {endpoint: aihub, model: auto:smart}
+  skill:        # skills, course and book summaries
+    - {endpoint: omniroute, model: summary-skill, timeout_s: 240}
+    - {endpoint: aihub, model: auto:smart}
+  tagger:       # topic and folder choice
+    - {endpoint: aihub, model: auto:fast}
+    - {endpoint: omniroute, model: deepseek/deepseek-flash}
+  embed:
+    - {endpoint: aihub, model: ovh/bge-m3}
+    - {endpoint: omniroute, model: cohere/embed-v4.0}
+  private:      # sources marked private: never leave AI-Hub free models
+    - {endpoint: aihub, model: auto:smart}
+
+budget:
+  daily_usd_max: 0.50      # batch pauses when reached; also set a DeepSeek console spend cap
+
+# USD per 1M tokens [input, output], matched by name inside the model that answered.
+# Models not listed count as free (Gemini, Cohere, Mistral free tiers, AI-Hub).
+prices:
+  deepseek-flash: [0.30, 1.20]    # peak price from api-docs.deepseek.com, checked 2026-11-25
+  deepseek-v4-flash: [0.30, 1.20]
+  deepseek-v4-pro: [1.20, 4.80]   # NOT checked: assumed 4x Flash until the pricing page is read
+
+blocked_prefixes: [opencode-go/, dva/, cxa/, glm/, kimi]   # coding plans or not vetted for app use

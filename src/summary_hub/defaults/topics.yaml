@@ -1,0 +1,21 @@
+# Starter topic folders. New topics are suggested in the UI, never created on their own.
+# A model must pick one of these; anything else is filed under "Other".
+topics:
+  - AI and Coding
+  - Business
+  - Marketing
+  - Money
+  - Cooking
+  - Home Repair
+  - Cleaning and Organizing
+  - 3D Printing
+  - Tech and Gadgets
+  - Health and Fitness
+  - Parenting and Family
+  - Cars
+  - Gardening
+  - Crafts and DIY
+  - Minecraft and Gaming
+  - Education
+  - Funny
+  - Other
