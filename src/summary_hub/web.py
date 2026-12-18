@@ -162,7 +162,7 @@ pre.note{white-space:pre-wrap;word-wrap:break-word;font:14px/1.55 ui-monospace,C
 a{color:var(--accent)}
 </style></head><body>
 {% if nav %}<header><b>Summary-Hub</b>
-{% for href, label in [("/", "Queue"), ("/add", "Add"), ("/search", "Search"), ("/library", "Library"), ("/courses", "Courses"), ("/merge", "Merge"), ("/flashcards", "Flashcards"), ("/watch", "Watch"), ("/saved", "Saved"), ("/ideas", "Ideas"), ("/sophub", "SOP-Hub"), ("/skills", "Skills"), ("/cleanup", "Cleanup"), ("/settings", "Settings")] %}
+{% for href, label in [("/", "Queue"), ("/add", "Add"), ("/search", "Search"), ("/library", "Library"), ("/courses", "Courses"), ("/merge", "Merge"), ("/flashcards", "Flashcards"), ("/watch", "Watch"), ("/saved", "Saved"), ("/ideas", "Ideas"), ("/sophub", "SOP-Hub"), ("/skills", "Skills"), ("/costs", "Costs"), ("/cleanup", "Cleanup"), ("/settings", "Settings")] %}
 <a href="{{ href }}" class="{{ 'on' if active == href else '' }}">{{ label }}</a>{% endfor %}
 <form class="inline" method="post" action="/logout" style="margin-left:auto"><button class="plain">Log out</button></form>
 </header>{% endif %}
@@ -311,6 +311,19 @@ A morning digest note ({{ digest_hour }}) lists what was finished.</p>
 <span class="muted">{{ r.why }}</span><br><a class="muted" href="{{ r.url }}" rel="noreferrer noopener">{{ r.url }}</a></td></tr>{% endfor %}</table>
 {% if items|length > 200 %}<p class="muted">first 200 shown; the report file has all.</p>{% endif %}</div>{% endif %}{% endfor %}
 {% if empty %}<div class="card muted">no Saved links yet: run <code>summary-hub import-facebook &lt;export&gt;</code></div>{% endif %}{% endblock %}""",
+    "costs.html": """{% extends "base.html" %}{% block body %}<div class="card"><h1>AI spending</h1>
+<p class="muted">Last {{ r.days }} days (UTC days, like the daily budget). Today ${{ "%.4f"|format(r.today) }} of ${{ "%.2f"|format(cap) }}.
+Total ${{ "%.4f"|format(r.total) }}; average ${{ "%.4f"|format(r.avg_item) }} per finished item.
+<a href="/costs?days=7">7 days</a> | <a href="/costs?days=30">30</a> | <a href="/costs?days=90">90</a></p></div>
+<div class="card"><h2>By kind of work</h2><table><tr><th>Kind</th><th>USD</th></tr>
+{% for k, v in r.by_kind %}<tr><td>{{ k }}</td><td>${{ "%.4f"|format(v) }}</td></tr>{% endfor %}
+{% if not r.by_kind %}<tr><td class="muted" colspan="2">nothing spent</td></tr>{% endif %}</table></div>
+<div class="card"><h2>By day</h2><table><tr><th>Day</th><th>Items</th><th>Items USD</th><th>Other USD</th><th>Total</th></tr>
+{% for d in r.per_day %}<tr><td>{{ d.day }}</td><td>{{ d.n }}</td><td>${{ "%.4f"|format(d['items']) }}</td><td>${{ "%.4f"|format(d.other) }}</td><td>${{ "%.4f"|format(d.total) }}</td></tr>{% endfor %}
+{% if not r.per_day %}<tr><td class="muted" colspan="5">no spending yet</td></tr>{% endif %}</table></div>
+<div class="card"><h2>Most expensive items</h2><table><tr><th>USD</th><th>Item</th><th>Status</th></tr>
+{% for i in r.top_items %}<tr><td>${{ "%.4f"|format(i.usd) }}</td><td>#{{ i.id }} {{ i.title }}</td><td>{{ i.status }}</td></tr>{% endfor %}
+</table></div>{% endblock %}""",
     "ideas.html": """{% extends "base.html" %}{% block body %}<div class="card"><h1>Business ideas</h1>
 <p class="muted">{{ waiting }} business or marketing note(s) not read yet. Reading a note uses the writer model and counts toward the daily budget.
 Ideas are only added at the end of <code>{{ rel }}</code>; tick them there.</p>
@@ -864,6 +877,16 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
         finally:
             cat.close()
         return back(f"/library?path={quote(files[0].relative_to(s.library_dir).as_posix())}", "report written")
+
+    @app.get("/costs")
+    def costs_view(request: Request, days: int = 30):
+        from . import costs
+        cat = Catalog(s.catalog_path)
+        try:
+            rep = costs.report(cat, days=days)
+        finally:
+            cat.close()
+        return page("costs.html", request, title="Costs", active="/costs", r=rep, cap=s.daily_usd_max)
 
     @app.get("/ideas")
     def ideas_view(request: Request):

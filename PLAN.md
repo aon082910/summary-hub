@@ -485,3 +485,6 @@ Opened Courses, a course, SOP-Hub, Saved, Watch, Ideas, Merge, Flashcards and a 
 
 ### ask_notes MCP tool (2026-12-19): built, not committed
 `ask_notes(question)` in `mcp_server.build`: same `search.ask` as the web page and CLI. Returns the answer plus numbered sources. Refuses without a key, with an empty question, or when `daily_usd_max` is used up (no AI call); a model failure comes back as text. Spend is recorded as "ask". One test; 144 total expected.
+
+### Costs page (2026-12-19): built, not committed
+`costs.py`, `summary-hub costs [--days N] [--top N]` and the web page Costs (7/30/90 days). Sums the items table (each finished item's cost, by UTC day, split videos vs course and book lessons) and the spend table (ask, merge, digest, skill, ideas ...). Shows today against the daily cap, average per item and the most expensive items. Read-only. 2 tests; 146 total expected.

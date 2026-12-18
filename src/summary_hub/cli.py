@@ -502,6 +502,25 @@ def cmd_flashcards(args) -> int:
         cat.close()
 
 
+def cmd_costs(args) -> int:
+    from . import costs
+    s = load_settings()
+    cat = Catalog(s.catalog_path)
+    try:
+        rep = costs.report(cat, days=args.days, top=args.top)
+    finally:
+        cat.close()
+    print(f"last {rep['days']} day(s) since {rep['since']}: ${rep['total']:.4f} "
+          f"(today ${rep['today']:.4f} of ${s.daily_usd_max:.2f}); average ${rep['avg_item']:.4f} per item")
+    for kind, usd in rep["by_kind"]:
+        print(f"  {kind:<26} ${usd:.4f}")
+    if rep["top_items"]:
+        print("most expensive items:")
+        for it in rep["top_items"]:
+            print(f"  ${it['usd']:.4f}  #{it['id']} {it['title']}")
+    return 0
+
+
 def cmd_import_catalog(args) -> int:
     from . import importcat
     s = load_settings()
@@ -811,6 +830,11 @@ def main(argv: list[str] | None = None) -> int:
     fc.add_argument("--force", action="store_true", help="make the cards again for notes that already have them")
     fc.add_argument("--limit", type=int, help="ask about at most this many notes in this run")
     fc.set_defaults(fn=cmd_flashcards)
+
+    cs = sub.add_parser("costs", help="AI spending per kind of work and the most expensive items")
+    cs.add_argument("--days", type=int, default=30)
+    cs.add_argument("--top", type=int, default=10)
+    cs.set_defaults(fn=cmd_costs)
 
     ic = sub.add_parser("import-catalog", help="bring a catalog from another machine and rewrite its paths "
                                                "(plan only unless --apply; stop 'serve' first)")

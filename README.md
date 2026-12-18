@@ -75,6 +75,7 @@ summary-hub index                                   # update the search index (k
 summary-hub search <words> [--kind video|course|book|skill]
 summary-hub ask <question>                          # answer only from your notes, with numbered sources
 summary-hub mcp                                     # MCP server on stdio for Claude (needs the [mcp] extra)
+summary-hub costs [--days 30]                     # AI spending per day and kind of work, most expensive items (also the Costs page)
 summary-hub import-catalog <old catalog.sqlite>      # move a catalog from another machine (plan only; --apply to do it)
 summary-hub obsidian add|remove|list|sync|recopy    # copy chosen notes into the vault folder
 summary-hub merge scan|list|apply <id>|review|dismiss <id>   # merge near-duplicate notes (you confirm each one)
