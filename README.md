@@ -76,6 +76,7 @@ summary-hub index                                   # update the search index (k
 summary-hub search <words> [--kind video|course|book|skill]
 summary-hub ask <question>                          # answer only from your notes, with numbered sources
 summary-hub mcp                                     # MCP server on stdio for Claude (needs the [mcp] extra)
+summary-hub weekly                                # write this week's review note (serve writes it on Sundays)
 summary-hub backup [list|make|restore <file> --apply]   # daily catalog copies (kept in the data folder, 7 by default)
 summary-hub inbox [status|release]                # the automatic Processing scan can be held on a fresh catalog
 summary-hub costs [--days 30]                     # AI spending per day and kind of work, most expensive items (also the Costs page)
@@ -202,6 +203,8 @@ Public reels and page videos work without a login. Group posts and private video
 A new install starts with an empty catalog, so it treats every file left in the Processing folder as new and writes the notes again. To avoid that, bring the old catalog along: stop `serve`, copy `catalog.sqlite` from the old data folder to the new machine, then run `summary-hub import-catalog <that file>`. It lists what it would rewrite (full paths of notes and work files, found from the old Finished and Processing folders) and changes nothing until you add `--apply`. A catalog that already has items needs `--replace` and is kept as a backup. The search index is rebuilt at the next start. In the Docker container: `docker exec summary-hub summary-hub import-catalog /config/old.sqlite --apply` (put the file in the appdata folder first).
 
 **Safety net:** if a catalog is empty but the library already has notes, `serve` holds back the automatic Processing scan, shows a notice on the Queue page and writes a line to the log. Import the old catalog, or lift the hold with the button or `summary-hub inbox release` (`summary-hub inbox` shows the state). Installs that already have history are never held.
+
+**Weekly review:** on Sundays after the digest hour, `serve` writes `digests/<year>-W<week> Weekly review.md`: notes by topic, spending, and what waits for you (skill drafts not approved, business ideas not ticked off, unfinished courses, failed items, recorded Saved links). It makes no AI call. `summary-hub weekly` writes it now; it follows the digest hour setting (-1 turns both off).
 
 **Catalog backups:** while `serve` runs, the catalog (the queue, course and book progress, spending, watched channels) is copied once a day to `<data folder>/backups/` (in Docker: the appdata folder). The newest `SUMMARY_HUB_BACKUP_KEEP` copies are kept (default 7, 0 = off). The notes themselves are plain files in the library; back that share up as you do other shares. A copy in the same folder does not protect against a lost disk. `summary-hub backup restore <file>` shows what it would do; stop `serve`, add `--apply`, and the replaced catalog is saved as a backup first.
 

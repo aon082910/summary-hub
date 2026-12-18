@@ -668,6 +668,17 @@ def cmd_digest(args) -> int:
     return 0
 
 
+def cmd_weekly(args) -> int:
+    from . import weekly
+    s = load_settings()
+    cat = Catalog(s.catalog_path)
+    try:
+        print("wrote", weekly.write(s, cat))
+    finally:
+        cat.close()
+    return 0
+
+
 def cmd_saved(args) -> int:
     from . import saved
     s = load_settings()
@@ -882,6 +893,9 @@ def main(argv: list[str] | None = None) -> int:
     ib = sub.add_parser("inbox", help="show or release the hold on the automatic inbox scan")
     ib.add_argument("action", choices=["status", "release"], nargs="?", default="status")
     ib.set_defaults(fn=cmd_inbox)
+
+    wk = sub.add_parser("weekly", help="write this week's review note (also written by 'serve' on Sundays)")
+    wk.set_defaults(fn=cmd_weekly)
 
     cs = sub.add_parser("costs", help="AI spending per kind of work and the most expensive items")
     cs.add_argument("--days", type=int, default=30)

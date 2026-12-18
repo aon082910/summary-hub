@@ -494,3 +494,6 @@ Opened Courses, a course, SOP-Hub, Saved, Watch, Ideas, Merge, Flashcards and a 
 
 ### Catalog backups (2026-12-19): built, not committed
 `backup.py`: SQLite online backup (safe while workers write) to `<data>/backups/catalog-YYYYMMDD-HHMMSS.sqlite`, once per UTC day from the scheduler tick (kv `backup_last`), newest `SUMMARY_HUB_BACKUP_KEEP` kept (7, 0 = off). `summary-hub backup list|make|restore <file> [--apply]`; restore validates the file, saves the current catalog first, refuses paths outside the backup folder. Not done: copies to another disk or share, a web button. Existing tick tests set `backup_keep=0`. 8 tests; 154 total pass. Template variable added (advanced).
+
+### Weekly review (2026-12-19): built, not committed
+`weekly.py`: one note per ISO week in `digests/`, written by the scheduler on Sunday after the digest hour (kv `weekly_last`; off when `SUMMARY_HUB_DIGEST_HOUR=-1`) or by `summary-hub weekly`. No AI call; reuses `costs.report`. Sections: notes by topic, waiting for you (skill drafts, unticked ideas, unfinished courses, failed items, Saved links), spending, setup. Goes through `write_generated`, so an edited review is never overwritten. 3 tests; 157 total pass. Existing tick tests ignore the weekly message so they do not depend on the weekday.

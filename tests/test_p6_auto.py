@@ -289,11 +289,11 @@ def test_automation_tick_runs_each_job_once(tmp_path, monkeypatch):
     msgs = automation.tick(s, ai, now=now)
     assert any(m.startswith("watch:") for m in msgs) and any(m.startswith("ideas:") for m in msgs)
     assert any(m.startswith("digest:") for m in msgs)
-    assert automation.tick(s, ai, now=now + timedelta(minutes=10)) == []                     # nothing due again
+    assert [m for m in automation.tick(s, ai, now=now + timedelta(minutes=10)) if not m.startswith("weekly")] == []                     # nothing due again
     later = automation.tick(s, ai, now=now + timedelta(hours=7))
-    assert [m[:6] for m in later] == ["watch:"]
+    assert [m[:6] for m in later if not m.startswith("weekly")] == ["watch:"]
     s.digest_hour = -1
-    assert [m[:6] for m in automation.tick(s, ai, now=now + timedelta(days=2, hours=7))] == ["watch:"]   # digest off
+    assert [m[:6] for m in automation.tick(s, ai, now=now + timedelta(days=2, hours=7)) if not m.startswith("weekly")] == ["watch:"]   # digest off
 
 
 def test_automation_without_ai_still_writes_digest(tmp_path):
@@ -305,7 +305,7 @@ def test_automation_without_ai_still_writes_digest(tmp_path):
     done_item(cat, "https://youtu.be/q", make_note(s, "videos/x/q.md"))
     s.digest_hour = 0
     cat.kv_set("digest_last", "")
-    msgs = automation.tick(s, None, now=datetime.now(timezone.utc))
+    msgs = [m for m in automation.tick(s, None, now=datetime.now(timezone.utc)) if not m.startswith("weekly")]
     assert len(msgs) == 1 and msgs[0].startswith("digest: ") and "Morning digest.md" in msgs[0]
 
 

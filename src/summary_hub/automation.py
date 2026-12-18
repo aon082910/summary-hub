@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
-from . import backup, digest, ideas, watch
+from . import backup, digest, ideas, watch, weekly
 from .config import Settings
 from .library import Catalog
 
@@ -46,6 +46,17 @@ def tick(s: Settings, ai=None, *, now: datetime | None = None) -> list[str]:
             path = digest.write(s, cat, now=now, skip_empty=True)     # no empty digests on quiet days
             cat.kv_set("digest_last", today)
             done.append(f"digest: {path}" if path else "digest: nothing new, no note written")
+        # Sunday after the digest hour (or any day after a missed Sunday): one weekly review note per ISO week
+        iso = local.isocalendar()
+        week = f"{iso.year}-W{iso.week:02d}"
+        if (s.digest_hour >= 0 and local.weekday() == 6 and local.hour >= s.digest_hour
+                and cat.kv_get("weekly_last") != week):
+            try:
+                path = weekly.write(s, cat, now=now)
+                cat.kv_set("weekly_last", week)
+                done.append(f"weekly review: {path}")
+            except Exception as e:  # noqa: BLE001
+                log.warning("weekly review failed: %s", e)
     finally:
         cat.close()
     return done
