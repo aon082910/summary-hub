@@ -75,6 +75,7 @@ summary-hub index                                   # update the search index (k
 summary-hub search <words> [--kind video|course|book|skill]
 summary-hub ask <question>                          # answer only from your notes, with numbered sources
 summary-hub mcp                                     # MCP server on stdio for Claude (needs the [mcp] extra)
+summary-hub import-catalog <old catalog.sqlite>      # move a catalog from another machine (plan only; --apply to do it)
 summary-hub obsidian add|remove|list|sync|recopy    # copy chosen notes into the vault folder
 summary-hub merge scan|list|apply <id>|review|dismiss <id>   # merge near-duplicate notes (you confirm each one)
 summary-hub flashcards make|export|list <course, book, folder or note>   # Anki and Obsidian flashcards
@@ -191,6 +192,10 @@ Public reels and page videos work without a login. Group posts and private video
   }
 }
 ```
+
+## Moving to another machine
+
+A new install starts with an empty catalog, so it treats every file left in the Processing folder as new and writes the notes again. To avoid that, bring the old catalog along: stop `serve`, copy `catalog.sqlite` from the old data folder to the new machine, then run `summary-hub import-catalog <that file>`. It lists what it would rewrite (full paths of notes and work files, found from the old Finished and Processing folders) and changes nothing until you add `--apply`. A catalog that already has items needs `--replace` and is kept as a backup. The search index is rebuilt at the next start. In the Docker container: `docker exec summary-hub summary-hub import-catalog /config/old.sqlite --apply` (put the file in the appdata folder first).
 
 ## Obsidian
 

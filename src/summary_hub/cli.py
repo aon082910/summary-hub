@@ -502,6 +502,32 @@ def cmd_flashcards(args) -> int:
         cat.close()
 
 
+def cmd_import_catalog(args) -> int:
+    from . import importcat
+    s = load_settings()
+    try:
+        rep = importcat.run(s, args.catalog, library_from=args.library_from,
+                            processing_from=args.processing_from, apply=args.apply, replace=args.replace)
+    except ValueError as e:
+        print(e)
+        return 2
+    print(f"{rep['items']} item(s) in the old catalog; {rep['changed']} path(s) rewritten, {rep['left']} left as they were")
+    print(f"old library folder: {rep['library_from'] or 'not found'} -> {s.library_dir}")
+    print(f"old processing folder: {rep['processing_from'] or 'not found'} -> {s.processing_dir}")
+    for a, b in rep["examples"]:
+        print(f"  {a}\n    -> {b}")
+    if rep["left"]:
+        print("some paths are outside both folders; give --library-from / --processing-from if they should move too")
+    if not rep["applied"]:
+        print(f"Nothing changed. Stop 'serve', then add --apply to put the catalog at {rep['target']}" +
+              (f" (it already has {rep['existing_items']} item(s); also add --replace)" if rep["existing_items"] else ""))
+        return 0
+    if rep["backup"]:
+        print(f"old catalog kept as {rep['backup']}")
+    print("catalog imported; the search index will be rebuilt at the next start")
+    return 0
+
+
 def cmd_upgrade(args) -> int:
     from . import upgrade
     s = load_settings()
@@ -785,6 +811,15 @@ def main(argv: list[str] | None = None) -> int:
     fc.add_argument("--force", action="store_true", help="make the cards again for notes that already have them")
     fc.add_argument("--limit", type=int, help="ask about at most this many notes in this run")
     fc.set_defaults(fn=cmd_flashcards)
+
+    ic = sub.add_parser("import-catalog", help="bring a catalog from another machine and rewrite its paths "
+                                               "(plan only unless --apply; stop 'serve' first)")
+    ic.add_argument("catalog", help="the old catalog.sqlite")
+    ic.add_argument("--library-from", help="old Finished folder (default: found in the catalog)")
+    ic.add_argument("--processing-from", help="old Processing folder (default: found in the catalog)")
+    ic.add_argument("--apply", action="store_true", help="really replace this machine's catalog")
+    ic.add_argument("--replace", action="store_true", help="allow replacing a catalog that already has items (a backup is kept)")
+    ic.set_defaults(fn=cmd_import_catalog)
 
     up = sub.add_parser("upgrade", help="add ingredients, tool lists, checklists and timed steps to older notes "
                                         "(plan only unless --apply)")
