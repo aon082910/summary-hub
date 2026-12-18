@@ -35,6 +35,9 @@ First login: user aon0829. Open the web UI from your local network and enter the
   <Requires>An OpenAI-compatible AI endpoint (OmniRoute and/or AI-Hub) with an API key. Internet access to download videos.</Requires>
   <Date>2026-12-19</Date>
   <Changes>
+### 0.5.4
+A new install with an empty catalog next to existing notes no longer scans the Processing folder by itself (it could write old notes again). The Queue page shows a notice with a button to release the hold.
+
 ### 0.5.3
 New Costs page (and `summary-hub costs`): AI spending per day and per kind of work, and the most expensive items.
 
