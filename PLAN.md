@@ -472,3 +472,6 @@ New: `sophub.py`; `courses.progress/module_of/retry_failed`; `skills.course_refe
 - Found by the new log line: the older failures ("bad JSON", "empty answer", 12 unchecked lines) were answers cut off at `max_tokens` (skill 6000, check 4000), a problem since 0.2.0 or earlier that hit long courses and books. Now 12000 and 8000; the course draft that failed three times then worked. Course progress page seen only in tests, not in a browser.
 - SOP-Hub: NOT live-checked (needs a token from Joseph's SOP-Hub; a throwaway account on a local `sop-hub-dev` would need his OK).
 - Follow-up idea: long-lived API keys in SOP-Hub itself, so no 30-day token is needed.
+
+### Web check (2026-12-19)
+Opened Courses, a course, SOP-Hub, Saved, Watch, Ideas, Merge, Flashcards and a note in a browser on a scratch copy of the library: all render and fit. One real gap found: the Library page showed notes as plain text, so the clip time links were not clickable. Added `mdview.py` (markdown-it-py, raw HTML off, relative note links resolved, front matter and transcript folded, "Show the raw text" toggle) and a status column width on the course page. Not browser-checked: pages with data (failed lessons, merge proposals, watched channels, sent SOP-Hub notes) beyond the unit tests. Facebook and Vimeo `t=` links still not confirmed to seek.

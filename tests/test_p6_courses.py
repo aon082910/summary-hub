@@ -318,3 +318,23 @@ def test_course_summary_and_skill_count_toward_budget_and_respect_cap(tmp_path, 
     for route in ("summary", "skill"):
         r = c.post(f"/courses/Plaster/{route}")
         assert r.status_code == 303 and "budget" in r.headers["location"]
+
+
+def test_note_view_renders_markdown_safely(tmp_path):
+    from summary_hub import mdview
+    text = ("\ufeff---\r\ntitle: A\r\n---\r\n# A\r\n\r\n## Steps\r\n1. [01:05](https://youtu.be/a&t=65s) Go\r\n"
+            "2. see [other](../b/Other%20note.md) and [[wiki|Wiki]] <script>alert(1)</script> [x](javascript:alert(1))\r\n\r\n"
+            "## Transcript\r\n<details><summary>Show</summary>\r\n\r\nsaid <b>this</b>\r\n\r\n</details>\r\n")
+    h = mdview.render(text, "videos/a/note.md")
+    assert 'href="https://youtu.be/a&amp;t=65s"' in h and 'target="_blank"' in h
+    assert 'href="/library?path=videos/b/Other%20note.md"' in h and "<strong>Wiki</strong>" in h
+    assert "<script>" not in h and "href=\"javascript" not in h and "&lt;script&gt;" in h
+    assert "Front matter" in h and "title: A" in h and "said &lt;b&gt;this&lt;/b&gt;" in h
+    s = settings(tmp_path)
+    s.library_dir.mkdir(parents=True, exist_ok=True)
+    (s.library_dir / "n.md").write_bytes(text.encode("utf-8"))
+    c = claim(web.create_app(s, start_worker=False))
+    page = c.get("/library?path=n.md").text
+    assert 'class="md"' in page and "Show the raw text" in page
+    raw = c.get("/library?path=n.md&raw=1").text
+    assert 'class="md"' not in raw and "Show it formatted" in raw

@@ -12,6 +12,7 @@ dependencies = [
   "uvicorn>=0.30",
   "jinja2>=3.1",
   "python-multipart>=0.0.9",
+  "markdown-it-py>=3",  # show notes as readable Markdown in the web UI
   "numpy>=1.26",       # meaning search (vector math for the note index)
 ]
 

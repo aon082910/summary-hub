@@ -19,7 +19,7 @@ from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from jinja2 import DictLoader, Environment, select_autoescape
 
-from . import __version__, books, courses, intake, runner, skills, sources
+from . import __version__, books, courses, intake, mdview, runner, skills, sources
 from .auth import MIN_PASSWORD, USER, Auth
 from .config import Settings, load_settings
 from .library import Catalog
@@ -155,7 +155,8 @@ th{color:var(--muted);font-weight:600}.muted{color:var(--muted)}.bad{color:var(-
 input[type=text],input[type=password],textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit}
 button{padding:7px 14px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:#fff;font:inherit;cursor:pointer}
 button.plain{background:transparent;color:var(--accent)}button.danger{background:var(--bad);border-color:var(--bad)}
-form.inline{display:inline}pre.note{white-space:pre-wrap;word-wrap:break-word;font:14px/1.55 ui-monospace,Consolas,monospace;margin:0}
+form.inline{display:inline}.md{line-height:1.6;max-width:62em}.md h1{font-size:1.5em}.md h2{font-size:1.2em;margin-top:1.4em}.md ul,.md ol{padding-left:1.4em}.md code{background:#12151b;padding:1px 5px;border-radius:4px;font-size:.92em}.md table{border-collapse:collapse}.md th,.md td{border:1px solid #2a2f3a;padding:4px 8px}details.front{margin:10px 0}details.front summary{cursor:pointer;color:#8b93a5}
+pre.note{white-space:pre-wrap;word-wrap:break-word;font:14px/1.55 ui-monospace,Consolas,monospace;margin:0}
 .msg{padding:8px 12px;border-radius:6px;background:var(--bg);margin-bottom:12px}
 a{color:var(--accent)}
 </style></head><body>
@@ -218,7 +219,8 @@ Markdown and text files are treated as books only when "Book" is ticked.</p>
 {% if entries is not none %}<table>{% for e in entries %}<tr><td>{{ "📁" if e.dir else "📄" }}
 <a href="/library?path={{ e.rel|urlq }}">{{ e.name }}</a></td><td class="muted">{{ e.info }}</td></tr>{% endfor %}
 {% if not entries %}<tr><td class="muted">empty</td></tr>{% endif %}</table>
-{% else %}<pre class="note">{{ text }}</pre>{% endif %}
+{% elif html %}<p class="muted"><a href="/library?path={{ crumbs[-1][1]|urlq }}&raw=1">Show the raw text</a></p>{{ html|safe }}
+{% else %}{% if crumbs|length > 1 and crumbs[-1][0].endswith(".md") %}<p class="muted"><a href="/library?path={{ crumbs[-1][1]|urlq }}">Show it formatted</a></p>{% endif %}<pre class="note">{{ text }}</pre>{% endif %}
 {% if obsidian_on and crumbs|length > 1 %}<form method="post" action="/obsidian" style="margin-top:14px">
 <input type="hidden" name="path" value="{{ crumbs[-1][1] }}">
 {% if in_vault %}<input type="hidden" name="action" value="remove"><span class="muted">Chosen for Obsidian.</span> <button class="plain">Stop copying to Obsidian</button>
@@ -277,7 +279,7 @@ notes that did not change are not asked again.</p>
 <p class="muted">The summary and the skill draft use the writer model and count toward the daily budget. A summary page you edited is kept; the new one is saved beside it.</p></div>
 {% for m in p.modules %}<div class="card"><h2>{{ m.name }} ({{ m.done }}/{{ m.lessons|length }})</h2><table>
 {% for x in m.lessons %}<tr><td>{% if x.note %}<a href="/library?path={{ x.note|urlq }}">{{ x.lesson }}</a>{% else %}{{ x.lesson }}{% endif %}</td>
-<td>{% if x.status == "failed" %}<span class="bad">failed</span>{% else %}{{ x.status }}{% endif %}</td>
+<td style="width:6em">{% if x.status == "failed" %}<span class="bad">failed</span>{% else %}{{ x.status }}{% endif %}</td>
 <td class="muted">{{ x.error }}</td><td>{% if x.status == "failed" %}<form class="inline" method="post" action="/courses/{{ p.name|urlq }}/retry/{{ x.id }}"><button class="plain">Try again</button></form>{% endif %}</td></tr>{% endfor %}</table></div>{% endfor %}{% endblock %}""",
     "sophub.html": """{% extends "base.html" %}{% block body %}<div class="card"><h1>SOP-Hub</h1>
 <p class="muted">Turn a how-to or recipe note into a draft guide in your SOP-Hub. Nothing is sent until you press a button, and each note is sent once.
@@ -569,7 +571,7 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
         return back("/", msg)
 
     @app.get("/library")
-    def library_view(request: Request, path: str = ""):
+    def library_view(request: Request, path: str = "", raw: str = ""):
         root = s.library_dir.resolve()
         target = _safe_path(root, path)
         if target is None or not target.exists():
@@ -595,7 +597,8 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
             return page("library.html", request, 415, title="Library", crumbs=crumbs, entries=None,
                         text="(this file type is not shown here)")
         text = target.read_text(encoding="utf-8", errors="replace")[:400_000]
-        return page("library.html", request, title=target.stem, crumbs=crumbs, entries=None, text=text,
+        shown = mdview.render(text, rel) if target.suffix.lower() == ".md" and not raw else ""
+        return page("library.html", request, title=target.stem, crumbs=crumbs, entries=None, text=text, html=shown,
                     **obsidian_ctx(rel))
 
     def obsidian_ctx(rel: str) -> dict:

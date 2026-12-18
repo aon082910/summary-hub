@@ -122,6 +122,10 @@ Drop a book into `Processing/books/`, or run `book add <file>`. Formats: EPUB, P
 - Not readable, and reported without retrying: DRM-protected EPUBs, password-protected PDFs, and scanned PDFs without a text layer (no OCR yet).
 - Notes from bought books are for your own use only.
 
+### Reading notes in the web UI
+
+The Library page shows a note as formatted Markdown: headings, lists, tables, and the `[MM:SS]` time links that open the video at that moment. The front matter and the transcript are folded away. Raw HTML inside a note is never shown as HTML, and `[[wikilinks]]` show as bold text. "Show the raw text" gives the file as it is on disk.
+
 ### Course progress
 
 The Courses page lists every course and book with done, failed and waiting counts. Open one to see each lesson by module, the error of a failed lesson, and the buttons: try the failed ones again, write the summary page again, build a skill draft. Only failed lessons are run again; a finished note is never redone. When a failed lesson is retried, its course goes back to "lessons" at once, so the summary page is written again after the lesson is done. A retry does not start paused workers. A summary page you edited is kept and the new one is saved as `_Course Summary (new).md` beside it. The automatic skill draft is skipped when a draft for that course already exists, so a draft you are reviewing is never replaced.
