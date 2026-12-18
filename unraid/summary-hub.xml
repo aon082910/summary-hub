@@ -35,6 +35,9 @@ First login: user aon0829. Open the web UI from your local network and enter the
   <Requires>An OpenAI-compatible AI endpoint (OmniRoute and/or AI-Hub) with an API key. Internet access to download videos.</Requires>
   <Date>2026-12-19</Date>
   <Changes>
+### 0.4.1
+Notes open as formatted Markdown in the web UI, with clickable clip time links (the raw text is one click away).
+
 ### 0.4.0
 Courses page with progress per module and a retry for failed lessons. Skills built from a course or book get reference files, one per module, linked from their steps. New SOP-Hub page: send a how-to or recipe note to your SOP-Hub as a draft guide (optional settings, off until you fill them in).
 
