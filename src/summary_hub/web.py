@@ -14,14 +14,17 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from typing import Callable
+from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from jinja2 import DictLoader, Environment, select_autoescape
 
 from . import __version__, books, courses, intake, mdview, runner, skills, sources
-from .auth import MIN_PASSWORD, USER, Auth
+from . import auth as auth_mod
+from .aon_signin import Proxies, SESSION_MAX_AGE, session_cookie
+from .auth import MIN_PASSWORD, SESSION_SECONDS, Auth
 from .config import Settings, load_settings
 from .library import Catalog
 
@@ -178,7 +181,8 @@ T = {
     "setup.html": """{% extends "base.html" %}{% block body %}<div class="card" style="max-width:460px;margin:60px auto">
 <h1>First login</h1>
 <p>Choose the password for <b>{{ user }}</b>. You need the setup code that Summary-Hub printed in its log when it
-started (Unraid: the container's log; Windows: the terminal). This page works only from your local network.</p>
+started, in the form XXXX-XXXX-XXXX-XXXX (Unraid: Docker, then the container's Logs; Windows: the terminal;
+Pi: <code>docker compose logs</code>). This page works only from your local network.</p>
 <form method="post" action="/setup">
 <p><label>Setup code<input type="text" name="code" autocomplete="off" autofocus></label></p>
 <p><label>New password (at least {{ min_len }} characters)<input type="password" name="password" autocomplete="new-password"></label></p>
@@ -384,9 +388,16 @@ def back(path: str, msg: str = "") -> RedirectResponse:
 
 # -- app -----------------------------------------------------------------------
 
-def create_app(s: Settings | None = None, *, start_worker: bool = True, workers: int | None = None) -> FastAPI:
+def create_app(s: Settings | None = None, *, start_worker: bool = True, workers: int | None = None,
+               announce: Callable[[str], None] | None = None) -> FastAPI:
+    """announce receives each new setup code; the default prints it to the log (tests pass their own)."""
     s = s or load_settings()
-    auth = Auth(s.data_dir / "auth.json")
+    auth = Auth(s.data_dir / "auth.json", announce=announce or auth_mod.announce_code)
+    proxies, bad = Proxies.parse(os.environ.get("TRUSTED_PROXIES", ""))   # S-NET-1: empty = trust nobody
+    for b in bad:
+        auth_mod.log(f"TRUSTED_PROXIES: ignored {b!r} (not an IP address or CIDR)")
+    cors = [o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()]
+    auth.ensure_setup()                    # S-SETUP-3: the code is in the log as soon as the server starts
     control = WorkerControl(s, workers or int(os.environ.get("SUMMARY_HUB_WORKERS", "2")))
 
     mcp_app, mcp_server_obj, mcp_fails = None, None, {}
@@ -402,9 +413,7 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        if auth.setup_code:
-            print(f"FIRST LOGIN: open the web UI from your local network and use setup code "
-                  f"{auth.setup_code} to choose the password for user {USER}", flush=True)
+        auth.ensure_setup()
         if start_worker and os.environ.get("SUMMARY_HUB_START_PAUSED") != "1":
             control.start()
         if start_worker:
@@ -426,15 +435,16 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
-        if request.method == "POST" and not request.url.path.startswith("/mcp"):           # CSRF: a form from another site is refused
-            origin = request.headers.get("origin")
-            if origin and origin != "null" and urlsplit(origin).netloc != request.headers.get("host"):
-                return PlainTextResponse("cross-site request refused", status_code=403)
         path = request.url.path
-        if path == "/mcp" or path.startswith("/mcp/"):       # tools for Claude: bearer token, not the login
+        is_mcp = path == "/mcp" or path.startswith("/mcp/")
+        # S-CSRF-4/1/6/2 on every write except /mcp, which takes only a bearer token (S-CSRF-3)
+        if not is_mcp and not proxies.check_write(request.method, request.headers.get("host", ""), peer(request),
+                                                  request.headers.raw, cors):
+            return PlainTextResponse("cross-site request refused", status_code=403)
+        if is_mcp:                                           # tools for Claude: bearer token, not the login
             if mcp_app is None:
                 return PlainTextResponse("not found", status_code=404)
-            who, now = client(request) or "?", time.time()
+            who, now = client(request)[0], time.time()
             tries = [t for t in mcp_fails.get(who, []) if now - t < 300]
             if len(tries) >= 10:
                 return PlainTextResponse("too many wrong tokens; wait 5 minutes", status_code=429)
@@ -446,6 +456,7 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
         if path not in PUBLIC and not auth.check_session(request.cookies.get(COOKIE)):
             if request.method != "GET":
                 return PlainTextResponse("log in first", status_code=401)
+            auth.ensure_setup()
             return RedirectResponse("/setup" if not auth.has_password() else "/login", status_code=303)
         resp: Response = await call_next(request)
         resp.headers.setdefault("X-Frame-Options", "DENY")
@@ -454,17 +465,28 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
         resp.headers.setdefault("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:")
         return resp
 
-    def client(request: Request) -> str | None:
-        return request.client.host if request.client else None   # never X-Forwarded-For
+    def peer(request: Request) -> str:
+        return request.client.host if request.client else ""   # the socket peer: uvicorn runs with proxy_headers=False
+
+    def client(request: Request) -> tuple[str, bool]:
+        """(client address, is local) per TRUSTED_PROXIES (S-NET-3, S-NET-4). A tunnel on this host
+        (cloudflared) adds forwarding headers, so its requests are never local."""
+        return proxies.client(peer(request), request.headers.raw)
 
     def set_session(resp: Response, token: str, request: Request) -> Response:
-        resp.set_cookie(COOKIE, token, httponly=True, samesite="strict", max_age=14 * 86400,
-                        secure=request.url.scheme == "https", path="/")
+        secure = proxies.is_https(peer(request), request.headers.raw, tls=request.url.scheme == "https")
+        resp.set_cookie(**session_cookie(COOKIE, token, secure, min(SESSION_SECONDS, SESSION_MAX_AGE)))
+        return resp
+
+    def end_cookie(resp: Response, request: Request) -> Response:
+        secure = proxies.is_https(peer(request), request.headers.raw, tls=request.url.scheme == "https")
+        resp.set_cookie(**session_cookie(COOKIE, "", secure, 0))
         return resp
 
     # -- public --
     @app.get("/healthz")
     def healthz():
+        auth.ensure_setup()               # the Docker health check runs every 60 s: a reset gets a new code soon
         return JSONResponse({"ok": True, "version": __version__, "worker": control.running})
 
     @app.get("/favicon.ico")
@@ -473,43 +495,40 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
 
     @app.get("/setup")
     def setup_form(request: Request):
+        auth.ensure_setup()
         if auth.has_password():
             return RedirectResponse("/login", status_code=303)
-        return page("setup.html", request, nav=False, title="First login", user=USER, min_len=MIN_PASSWORD)
+        return page("setup.html", request, nav=False, title="First login", user=auth.user, min_len=MIN_PASSWORD)
 
     @app.post("/setup")
     def setup(request: Request, code: str = Form(""), password: str = Form(""), password2: str = Form("")):
-        if auth.locked(client(request)):
-            return page("setup.html", request, 429, nav=False, user=USER, min_len=MIN_PASSWORD,
-                        msg="too many tries; wait 5 minutes")
-        if password != password2:
-            return page("setup.html", request, 400, nav=False, user=USER, min_len=MIN_PASSWORD,
-                        msg="the two passwords are not the same")
-        if err := auth.claim(code, password, client(request)):
-            return page("setup.html", request, 400, nav=False, user=USER, min_len=MIN_PASSWORD, msg=err)
-        print(f"password set for {USER} from {client(request)}", flush=True)
+        who, local = client(request)
+        err = auth.claim(code, password, password2, who, local)
+        if err:
+            status = 429 if err.startswith("too many") else 400
+            return page("setup.html", request, status, nav=False, user=auth.user, min_len=MIN_PASSWORD, msg=err)
         return set_session(back("/", "password set"), auth.make_session(), request)
 
     @app.get("/login")
     def login_form(request: Request):
+        auth.ensure_setup()
         if not auth.has_password():
             return RedirectResponse("/setup", status_code=303)
-        return page("login.html", request, nav=False, title="Log in", user=USER)
+        return page("login.html", request, nav=False, title="Log in", user=auth.user)
 
     @app.post("/login")
     def login(request: Request, user: str = Form(""), password: str = Form("")):
-        token = auth.login(user, password, client(request))
+        token, msg = auth.login(user, password, client(request)[0])
         if not token:
-            msg = "too many tries; wait 5 minutes" if auth.locked(client(request)) else "wrong user or password"
-            return page("login.html", request, 401, nav=False, user=user, msg=msg)
+            status = 429 if msg.startswith("too many") else 401
+            return page("login.html", request, status, nav=False, user=user, msg=msg)
         return set_session(back("/"), token, request)
 
     # -- signed in --
     @app.post("/logout")
-    def logout():
-        resp = back("/login")
-        resp.delete_cookie(COOKIE, path="/")
-        return resp
+    def logout(request: Request):
+        auth.end_session(request.cookies.get(COOKIE))
+        return end_cookie(back("/login"), request)
 
     @app.get("/")
     def queue(request: Request):
@@ -1101,14 +1120,12 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
         return page("settings.html", request, title="Settings", info=info, tiers=tiers, min_len=MIN_PASSWORD)
 
     @app.post("/password")
-    def password(old: str = Form(""), new: str = Form(""), new2: str = Form("")):
+    def password(request: Request, old: str = Form(""), new: str = Form(""), new2: str = Form("")):
         if new != new2:
             return back("/settings", "the two new passwords are not the same")
-        if err := auth.change_password(old, new):
+        if err := auth.change_password(old, new, keep_token=request.cookies.get(COOKIE)):
             return back("/settings", err)
-        resp = back("/login", "password changed; log in again")
-        resp.delete_cookie(COOKIE, path="/")
-        return resp
+        return back("/settings", "password changed; every other session is signed out")   # S-SESS-4
 
     if mcp_app is not None:
         app.mount("/", mcp_app)            # last: every web route above wins, only /mcp falls through to the tools

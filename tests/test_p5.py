@@ -11,6 +11,7 @@ from test_p2 import settings
 LAN = ("192.168.1.50", 50000)
 WAN = ("8.8.8.8", 50000)
 PW = "correct horse battery"
+SAME = {"Sec-Fetch-Site": "same-origin"}   # what a browser sends with the app's own forms
 
 
 def app_for(tmp_path, **env):
@@ -21,23 +22,25 @@ def app_for(tmp_path, **env):
 
 
 def client(app, addr=LAN):
-    return TestClient(app, client=addr, follow_redirects=False)
+    return TestClient(app, client=addr, follow_redirects=False, headers=SAME)
+
+
+def new_code(app) -> str:
+    """A fresh setup code, caught where the server would log it (S-SETUP-8: no getter)."""
+    codes = []
+    app.state.auth.setup.announce = codes.append
+    app.state.auth.setup.renew()
+    return codes[-1]
 
 
 def claim(app, c=None):
     c = c or client(app)
-    r = c.post("/setup", data={"code": app.state.auth.setup_code, "password": PW, "password2": PW})
+    r = c.post("/setup", data={"code": new_code(app), "password": PW, "password2": PW})
     assert r.status_code == 303, r.text
     return c
 
 
 # -- auth -------------------------------------------------------------------------
-
-def test_is_lan():
-    assert auth_mod.is_lan("192.168.1.9") and auth_mod.is_lan("10.0.0.2") and auth_mod.is_lan("127.0.0.1")
-    assert auth_mod.is_lan("::1") and auth_mod.is_lan("::ffff:192.168.1.9") and auth_mod.is_lan("fe80::1%eth0")
-    assert not auth_mod.is_lan("8.8.8.8") and not auth_mod.is_lan("testclient") and not auth_mod.is_lan(None)
-
 
 def test_everything_needs_login_except_health(tmp_path):
     _, app = app_for(tmp_path)
@@ -53,24 +56,28 @@ def test_everything_needs_login_except_health(tmp_path):
 def test_first_login_rules(tmp_path):
     _, app = app_for(tmp_path)
     a = app.state.auth
-    code = a.setup_code
-    assert code and not a.has_password()
+    code = new_code(app)
+    assert re.fullmatch(r"[0-9A-Z]{4}(-[0-9A-Z]{4}){3}", code) and not a.has_password()
+    assert code not in client(app).get("/setup").text            # S-SETUP-3: log only
     # from outside the LAN: refused even with the right code
     r = client(app, WAN).post("/setup", data={"code": code, "password": PW, "password2": PW})
     assert r.status_code == 400 and "local network" in r.text and not a.has_password()
-    # wrong code, short password, mismatch
+    # wrong code; short password and mismatch keep the code (S-SETUP-9)
     c = client(app)
     assert "wrong setup code" in c.post("/setup", data={"code": "nope", "password": PW, "password2": PW}).text
-    assert "at least" in c.post("/setup", data={"code": code, "password": "short", "password2": "short"}).text
+    assert "at least 12" in c.post("/setup", data={"code": code, "password": "short", "password2": "short"}).text
     assert "not the same" in c.post("/setup", data={"code": code, "password": PW, "password2": PW + "x"}).text
-    # right: password set, signed in, code gone, setup closed
-    c = claim(app)
-    assert a.has_password() and a.setup_code is None
+    # right (lower case, spaces): password set, signed in, code used up, setup closed
+    r = c.post("/setup", data={"code": code.lower().replace("-", " "), "password": PW, "password2": PW})
+    assert r.status_code == 303, r.text
+    assert a.has_password() and not a.setup.active
     assert c.get("/").status_code == 200
     assert client(app).get("/setup").status_code == 303
     assert "already set" in client(app).post("/setup", data={"code": code, "password": PW, "password2": PW}).text
     stored = json.loads((tmp_path / "data" / "auth.json").read_text())
-    assert PW not in json.dumps(stored) and stored["user"] == "aon0829"
+    text = json.dumps(stored)
+    assert PW not in text and stored["user"] == "aon0829" and stored["pw_hash"].startswith("$argon2id$v=19$m=19456,t=2,p=1$")
+    assert c.cookies.get(web.COOKIE) not in text                  # only SHA-256 of the token is stored
 
 
 def test_login_logout_throttle_and_password_change(tmp_path):
@@ -78,48 +85,68 @@ def test_login_logout_throttle_and_password_change(tmp_path):
     claim(app)
     c = client(app, ("10.0.0.7", 1))
     assert c.post("/login", data={"user": "aon0829", "password": "wrong-password"}).status_code == 401
+    assert "wrong user or password" in c.post("/login", data={"user": "nobody", "password": PW}).text
     r = c.post("/login", data={"user": "aon0829", "password": PW})
-    assert r.status_code == 303 and "httponly" in r.headers["set-cookie"].lower()
-    assert "samesite=strict" in r.headers["set-cookie"].lower()
+    cookie = r.headers["set-cookie"].lower()
+    assert r.status_code == 303 and "httponly" in cookie and "samesite=lax" in cookie and "path=/" in cookie
+    assert "secure" not in cookie                                  # plain HTTP, no trusted proxy
     assert c.get("/settings").status_code == 200
+    old = c.cookies.get(web.COOKIE)
     c.post("/logout")
     c.cookies.clear()
     assert c.get("/").status_code == 303
-    # 5 bad tries lock this address, even for the right password
+    gone = client(app, ("10.0.0.7", 2))
+    gone.cookies.set(web.COOKIE, old)
+    assert gone.get("/").status_code == 303                        # sign-out ends the session on the server
+    # 10 bad tries in 15 minutes block this address and user, even for the right password (S-RATE-1)
     bad = client(app, ("10.0.0.8", 1))
-    for _ in range(5):
-        bad.post("/login", data={"user": "aon0829", "password": "nope-nope-nope"})
-    assert "too many" in bad.post("/login", data={"user": "aon0829", "password": PW}).text
-    # change password ends old sessions
+    for _ in range(10):
+        assert bad.post("/login", data={"user": "aon0829", "password": "nope-nope-nope"}).status_code == 401
+    r = bad.post("/login", data={"user": "aon0829", "password": PW})
+    assert r.status_code == 429 and "too many" in r.text
+    assert client(app, ("10.0.0.11", 1)).post("/login", data={"user": "aon0829", "password": PW}).status_code == 303
+    # password change keeps this session, ends the others (S-SESS-4)
     c2 = client(app, ("10.0.0.9", 1))
     c2.post("/login", data={"user": "aon0829", "password": PW})
-    old_cookie = dict(c2.cookies)
+    other = client(app, ("10.0.0.10", 1))
+    other.post("/login", data={"user": "aon0829", "password": PW})
+    assert other.get("/").status_code == 200
+    assert "at%20least%2012" in c2.post("/password", data={"old": PW, "new": "short", "new2": "short"}).headers["location"]
     r = c2.post("/password", data={"old": PW, "new": "another long secret", "new2": "another long secret"})
-    assert r.status_code == 303 and r.headers["location"].startswith("/login")
-    c3 = client(app, ("10.0.0.10", 1))
-    c3.cookies.update(old_cookie)
-    assert c3.get("/").status_code == 303
+    assert r.status_code == 303 and r.headers["location"].startswith("/settings")
+    assert c2.get("/").status_code == 200 and other.get("/").status_code == 303
+    assert client(app).post("/login", data={"user": "aon0829", "password": "another long secret"}).status_code == 303
 
 
 def test_forged_and_cross_site(tmp_path):
     _, app = app_for(tmp_path)
     c = claim(app)
-    token = c.cookies.get(web.COOKIE)
-    user, expiry, epoch, mac = token.split("|")
     forged = client(app)
-    forged.cookies.set(web.COOKIE, f"{user}|{int(expiry) + 999999}|{epoch}|{mac}")
+    forged.cookies.set(web.COOKIE, c.cookies.get(web.COOKIE)[:-2] + "AA")
     assert forged.get("/").status_code == 303
-    r = c.post("/worker/resume", headers={"origin": "https://evil.example"})
-    assert r.status_code == 403
+    assert c.post("/worker/resume", headers={"origin": "https://evil.example"}).status_code == 403
+    assert c.post("/worker/resume", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    assert c.post("/worker/resume", headers={"Sec-Fetch-Site": "same-site"}).status_code == 403
     assert c.post("/worker/pause", headers={"origin": "http://testserver"}).status_code == 303
+    plain = TestClient(app, client=LAN, follow_redirects=False)    # no Origin, no Sec-Fetch-Site (S-CSRF-2)
+    plain.cookies.set(web.COOKIE, c.cookies.get(web.COOKIE))
+    assert plain.post("/worker/pause").status_code == 403
+    assert plain.post("/worker/pause", headers={"X-AoN-Request": "1"}).status_code == 303
+    # Origin: null with Sec-Fetch-Site same-origin passes (S-CSRF-6)
+    assert c.post("/worker/pause", headers={"origin": "null"}).status_code == 303
 
 
 def test_reset_password(tmp_path):
     _, app = app_for(tmp_path)
-    claim(app)
-    a = auth_mod.Auth(tmp_path / "data" / "auth.json")
-    a.reset()
-    assert not a.has_password() and a.setup_code
+    c = claim(app)
+    codes = []
+    app.state.auth.setup.announce = codes.append
+    auth_mod.Auth(tmp_path / "data" / "auth.json", announce=None).reset()    # what the CLI does, in another process
+    assert codes == []
+    assert client(app).get("/healthz").status_code == 200 and len(codes) == 1   # the running server logs a new code
+    assert c.get("/").status_code == 303 and len(codes) == 1      # every session ended; still one code waiting
+    r = client(app).post("/setup", data={"code": codes[0], "password": PW, "password2": PW})
+    assert r.status_code == 303
 
 
 # -- pages --------------------------------------------------------------------------
