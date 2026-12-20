@@ -1,4 +1,4 @@
-"""Web sign-in on the AoN Sign-In Spec 1.0.1 (vendored module in ./aon_signin).
+"""Web sign-in on the AoN Sign-In Spec 1.0.2 (vendored module in ./aon_signin).
 
 One account. Its name comes from AUTH_USERNAME (default aon0829); it is the admin (S-ACCT-1, S-ACCT-3).
 No password ships with the app (S-ACCT-2): the first password is set with a one-time setup code that

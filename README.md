@@ -256,7 +256,7 @@ Web UI on Windows: run `summary-hub serve` the same way (through `uc run` for th
 
 `summary-hub serve` (and the Docker image) runs the web UI and the queue workers in one process.
 - Pages: Queue (counts, spend, pause/resume, retry failed items, courses and books), Add (links, playlists, file upload into Processing), Library (browse and read notes), Skills (review drafts, see dropped and unchecked lines, approve), Cleanup (tick downloads to delete), Settings (paths, endpoints, tiers, change password).
-- Sign-in follows the AoN Sign-In Spec 1.0.1 (vendored module in `src/summary_hub/aon_signin/`, from `aon-signin` tag `v1.0.1`).
+- Sign-in follows the AoN Sign-In Spec 1.0.2 (vendored module in `src/summary_hub/aon_signin/`, from `aon-signin` tag `v1.0.2`).
 - One user, `aon0829` (change it with `AUTH_USERNAME`). No password ships with the app.
 - **First login:**
   1. Start the server. Its log shows a line `FIRST LOGIN: ... setup code XXXX-XXXX-XXXX-XXXX ...` (Unraid: Docker, then the container's Logs; Windows: the terminal; Pi: `docker compose logs summary-hub`). The code is never shown on a web page.
