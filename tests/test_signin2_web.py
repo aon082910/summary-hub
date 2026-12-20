@@ -82,13 +82,14 @@ def test_sign_in_with_the_second_step(logged_in, app):
     assert logged_in.get("/").status_code == 303                # still signed out
     assert logged_in.get("/login/code").status_code == 200
     assert code_step(logged_in, WRONG_CODE).status_code == 401
-    r = code_step(logged_in, totp_code(secret))
+    code = totp_code(secret)
+    r = code_step(logged_in, code)
     assert r.status_code == 303 and r.headers["location"] == "/"
     assert logged_in.get("/").status_code == 200
     # the same code does not open a second sign-in (S-2FA-1)
     sign_out(logged_in)
     login(logged_in)
-    assert code_step(logged_in, totp_code(secret)).status_code == 401
+    assert code_step(logged_in, code).status_code == 401           # the same code string, even in a later step
     assert code_step(logged_in, codes[0]).status_code == 303   # a backup code works once
     assert app.state.auth.security.backup_left() == 9
 
