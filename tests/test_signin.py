@@ -1,4 +1,4 @@
-"""Summary-Hub on the AoN Sign-In Spec 1.0.1: old hashes, tunnels and proxies, settings."""
+"""Summary-Hub on the AoN Sign-In Spec 1.0.2: old hashes, tunnels and proxies, settings."""
 import hashlib
 import json
 import secrets
