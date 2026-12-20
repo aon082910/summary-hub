@@ -38,6 +38,9 @@ Downloaded media stays in `<processing>/_work/item-N/` until you approve deletin
 | `SUMMARY_HUB_MAX_UPLOAD_MB` | Largest web upload (default 4096) |
 | `SUMMARY_HUB_INDEX_EVERY` | Seconds between search index updates in `serve` (default 300) |
 | `SUMMARY_HUB_AUTOMATION` | `0` stops the scheduler in `serve` (channel checks, ideas, digest). Default on |
+| `AUTH_USERNAME` | Web sign-in user name (default `aon0829`) |
+| `TRUSTED_PROXIES` | Comma list of reverse-proxy IPs or CIDRs whose forwarding headers are read (default empty = trust nobody). See "Web UI" |
+| `CORS_ORIGINS` | Comma list of other full origins (for example `https://phone.example`) allowed to send signed-in writes. Default empty |
 | `SUMMARY_HUB_WATCH_EVERY` | Hours between channel checks (default 6) |
 | `SUMMARY_HUB_DIGEST_HOUR` | Hour of day (container time zone) when the morning digest and the ideas scan run; -1 = off. Default 7 |
 | `SUMMARY_HUB_OBSIDIAN_DIR` | Vault folder that `obsidian sync` copies chosen notes into |
@@ -71,7 +74,7 @@ summary-hub skill list                              # drafts waiting for review
 summary-hub skill approve <name> --to "D:\AI Skills" # copy a reviewed draft into the skill library
 summary-hub status                                  # recent items, courses, queue, spend today
 summary-hub serve                                   # web UI on port 20170 plus the queue workers
-summary-hub reset-password                          # forget the web password (new setup code on next start)
+summary-hub reset-password                          # forget the web password; the server log shows a new setup code
 summary-hub index                                   # update the search index (keyword + meaning)
 summary-hub search <words> [--kind video|course|book|skill]
 summary-hub ask <question>                          # answer only from your notes, with numbered sources
@@ -253,8 +256,18 @@ Web UI on Windows: run `summary-hub serve` the same way (through `uc run` for th
 
 `summary-hub serve` (and the Docker image) runs the web UI and the queue workers in one process.
 - Pages: Queue (counts, spend, pause/resume, retry failed items, courses and books), Add (links, playlists, file upload into Processing), Library (browse and read notes), Skills (review drafts, see dropped and unchecked lines, approve), Cleanup (tick downloads to delete), Settings (paths, endpoints, tiers, change password).
-- One user, `aon0829`. There is no password at first. The first login asks for the setup code printed in the log at start, works only from a LAN or localhost address, and sets the password (at least 10 characters). Five wrong tries lock that address for 5 minutes.
-- Forgot the password: run `summary-hub reset-password` (Docker: in the container console), then restart. A new setup code is printed.
+- Sign-in follows the AoN Sign-In Spec 1.0.1 (vendored module in `src/summary_hub/aon_signin/`, from `aon-signin` tag `v1.0.1`).
+- One user, `aon0829` (change it with `AUTH_USERNAME`). No password ships with the app.
+- **First login:**
+  1. Start the server. Its log shows a line `FIRST LOGIN: ... setup code XXXX-XXXX-XXXX-XXXX ...` (Unraid: Docker, then the container's Logs; Windows: the terminal; Pi: `docker compose logs summary-hub`). The code is never shown on a web page.
+  2. Open the web UI **from your local network or the same machine** (not through the Cloudflare tunnel). It goes to the First login page.
+  3. Enter the code (case, spaces and dashes do not matter), then the new password twice: at least 12 characters, at most 256 bytes.
+  4. Five wrong codes make a new code, printed in the log again. A too-short or mismatched password keeps the code.
+- Sign-in tries are limited to 10 failures per 15 minutes per client address and user name. Sessions last 14 days; the server stores only a SHA-256 of each session token, and the cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` over HTTPS. Changing the password signs out every other session.
+- **Forgot the password:** run `summary-hub reset-password` (Docker: `docker exec summary-hub summary-hub reset-password`, or the container console). It clears the password and ends every session. No restart: the server log shows a new setup code within a minute (the health check), or as soon as you open the web UI. Then do the first login again.
+- **Tunnels and proxies:** a Cloudflare tunnel or reverse proxy on the same host makes internet traffic arrive from `127.0.0.1` or `172.17.x`. Requests that carry forwarding headers (`X-Forwarded-For`, `Cf-Connecting-IP`, ...) from an address that is not in `TRUSTED_PROXIES` are never treated as local, so the first login is refused through the tunnel. Leave `TRUSTED_PROXIES` empty unless a reverse proxy should pass the real client address; then list only that proxy's address. The tunnel must keep the public `Host` header (do not set cloudflared's "HTTP Host Header"), or every form returns 403.
+- Forms from other sites are refused (`Sec-Fetch-Site` and `Origin` checks). Scripts that post to the web UI with a session cookie must send `Content-Type: application/json` or `X-AoN-Request: 1`. The `/mcp` endpoint takes only its bearer token and is not affected.
+- **Upgrading from 0.5.x:** the old password still works. Log in once (old session cookies end); the password is then stored again as argon2id. Before upgrading, copy `auth.json` from the data folder (Unraid: `/mnt/user/appdata/summary-hub/auth.json`). After the first sign-in, 0.5.x can no longer read the password: it asks for a new setup code instead. To go back to 0.5.x, put the copy back.
 - Notes are shown as escaped text, never as HTML. The web form takes links only, not server file paths. Uploads are limited to video, audio, book and link-list files.
 - Skill approve from the web UI needs a skill library folder (`SUMMARY_HUB_SKILLS_DIR`). On Unraid that means mounting one at `/skills`. Without it, approve on Windows with `summary-hub skill approve <name> --to "D:\AI Skills"`.
 
@@ -264,7 +277,7 @@ Image `allornothing/summary-hub` (linux/amd64 and linux/arm64). Template: `unrai
 - Mounts: `/library` = `/mnt/user/AI/Summary-Hub/Finished`, `/processing` = `/mnt/user/AI/Summary-Hub/Processing`, `/config` = `/mnt/user/appdata/summary-hub`.
 - Set the OmniRoute and AI-Hub keys in the template (masked). Endpoints default to the Pi's IP address, because `.local` names may not resolve inside containers.
 - Runs as `PUID`/`PGID` 99:100 with `UMASK` 002, so notes stay editable over SMB. Only `/config` is chown'ed.
-- Open `http://<server>:20170` and enter the setup code from the container log.
+- Open `http://<server>:20170` from your LAN and enter the setup code from the container log (Docker, then Logs).
 - Build arg `WITH_LOCAL_STT=1` adds faster-whisper (about +400 MB). It is not in the default image.
 
 ## Raspberry Pi (arm64)

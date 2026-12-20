@@ -1,69 +1,93 @@
-"""Web login: one user (aon0829). The password is chosen at the first login.
+"""Web sign-in on the AoN Sign-In Spec 1.0.1 (vendored module in ./aon_signin).
 
-First login ("claim") needs all three:
-- the request comes from a LAN or loopback address,
-- the one-time setup code printed in the server log at start,
-- a new password (at least MIN_PASSWORD characters).
+One account. Its name comes from AUTH_USERNAME (default aon0829); it is the admin (S-ACCT-1, S-ACCT-3).
+No password ships with the app (S-ACCT-2): the first password is set with a one-time setup code that
+is printed to the server log only (S-SETUP-2, S-SETUP-3), and only from a local address (S-SETUP-6).
 
-The password hash (scrypt) and the session secret live in <data_dir>/auth.json, never in the repo.
-`summary-hub reset-password` clears the hash, so the first-login flow starts again.
+<data_dir>/auth.json holds the argon2id password hash (`pw_hash`) and the SHA-256 of each session token
+(S-SESS-3), never a password or a token. Hashes from Summary-Hub 0.5.x (scrypt, hex `salt` and `hash`)
+still work: they are read in the module's `$scrypt$` form and replaced with argon2id at the next
+sign-in (S-PASS-2, S-PASS-3).
+
+`summary-hub reset-password` clears the password and every session. The running server notices on its
+next sign-in page, setup page or health check and prints a new setup code (S-SETUP-7).
 """
 from __future__ import annotations
 
-import hashlib
-import hmac
-import ipaddress
+import base64
 import json
 import os
-import secrets
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
+from typing import Callable
 
-USER = "aon0829"
-MIN_PASSWORD = 10
-SESSION_HOURS = 24 * 14
-MAX_FAILS = 5
-LOCK_SECONDS = 300
-_SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}
+from .aon_signin import (
+    Limiter,
+    SetupBusyError,
+    SetupCode,
+    check_policy,
+    hash_password,
+    hash_token,
+    limit_key,
+    new_token,
+    verify,
+    verify_dummy,
+)
+from .aon_signin.passwords import MIN_PASSWORD_LEN
+
+DEFAULT_USER = "aon0829"
+MIN_PASSWORD = MIN_PASSWORD_LEN     # 12 (S-PASS-4)
+SESSION_DAYS = 14                   # at most 30 (S-SESS-4)
+SESSION_SECONDS = SESSION_DAYS * 86400
+_LEGACY_SCRYPT_LN = 14              # Summary-Hub 0.5.x: scrypt n=2**14, r=8, p=1, 32-byte key, hex
 
 
-def is_lan(host: str | None) -> bool:
-    """True for private, loopback and link-local addresses (IPv4 and IPv6)."""
-    if not host:
-        return False
-    try:
-        ip = ipaddress.ip_address(host.split("%")[0])
-    except ValueError:
-        return False
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
-    return ip.is_private or ip.is_loopback or ip.is_link_local
+def username() -> str:
+    """The account name (S-ACCT-1)."""
+    return (os.environ.get("AUTH_USERNAME") or "").strip() or DEFAULT_USER
 
 
-def _hash(password: str, salt: bytes) -> str:
-    return hashlib.scrypt(password.encode(), salt=salt, **_SCRYPT, dklen=32).hex()
+def log(msg: str) -> None:
+    """Sign-in log line with the time (S-LOG-1). Never pass a password, token or cookie here."""
+    print(f"{datetime.now().isoformat(timespec='seconds')} auth: {msg}", file=sys.stderr, flush=True)
+
+
+def announce_code(code: str) -> None:
+    """Setup code to the log only (S-SETUP-3); never to a page."""
+    log(f"FIRST LOGIN: open the web UI from your local network and enter setup code {code} "
+        f"to choose the password for user {username()}")
+
+
+def legacy_to_phc(salt_hex: str, key_hex: str) -> str:
+    """0.5.x hash (hex salt and hex scrypt key) in the module's `$scrypt$` PHC form (S-PASS-2)."""
+    b64 = lambda h: base64.b64encode(bytes.fromhex(h)).decode("ascii").rstrip("=")
+    return f"$scrypt$ln={_LEGACY_SCRYPT_LN},r=8,p=1${b64(salt_hex)}${b64(key_hex)}"
+
+
+class ClaimError(Exception):
+    """The new password was refused; the setup code stays valid (S-SETUP-9)."""
 
 
 @dataclass
 class Auth:
-    path: Path                                 # <data_dir>/auth.json
-    setup_code: str | None = None
-    _fails: dict = field(default_factory=dict)
-    _lock: threading.Lock = field(default_factory=threading.Lock)
+    path: Path                                          # <data_dir>/auth.json
+    announce: Callable[[str], None] | None = announce_code
+    limiter: Limiter = field(default_factory=Limiter)   # 10 failures / 15 minutes (S-RATE-1)
+    _lock: threading.RLock = field(default_factory=threading.RLock)
 
     def __post_init__(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        data = self._load()
-        if not data.get("secret"):
-            data["secret"] = secrets.token_hex(32)
-            data.setdefault("epoch", 1)
-            self._save(data)
-        if not self.has_password():
-            self.setup_code = secrets.token_urlsafe(9)
+        self.setup = SetupCode(self.announce, start=False)
 
-    # -- storage --
+    @property
+    def user(self) -> str:
+        return username()
+
+    # -- storage (one lock around each read-change-write) --
     def _load(self) -> dict:
         try:
             return json.loads(self.path.read_text(encoding="utf-8"))
@@ -71,107 +95,185 @@ class Auth:
             return {}
 
     def _save(self, data: dict) -> None:
+        now = time.time()
+        sessions = data.get("sessions") or {}
+        data["sessions"] = {k: v for k, v in sessions.items() if v.get("exp", 0) > now}
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
         try:
             os.chmod(tmp, 0o600)
         except OSError:
             pass
+        _keep_owner(tmp, self.path)
         tmp.replace(self.path)
 
-    def has_password(self) -> bool:
-        return bool(self._load().get("hash"))
+    @staticmethod
+    def _stored_hash(data: dict) -> str:
+        if data.get("pw_hash"):
+            return data["pw_hash"]
+        if data.get("hash") and data.get("salt"):     # 0.5.x
+            try:
+                return legacy_to_phc(data["salt"], data["hash"])
+            except ValueError:
+                return "invalid"                        # never matches; the account still counts as claimed
+        return ""
 
-    # -- password --
-    def claim(self, code: str, password: str, client: str | None) -> str | None:
+    def has_password(self) -> bool:
+        """Read from storage every time, never cached (S-SETUP-7)."""
+        return bool(self._stored_hash(self._load()))
+
+    def _put_hash(self, data: dict, pw_hash: str) -> None:
+        data["pw_hash"] = pw_hash
+        data["user"] = self.user
+        data.pop("hash", None)      # 0.5.x keys: without them 0.5.x sees "no password" instead of failing
+        data.pop("salt", None)
+
+    # -- first login (S-SETUP-*) --
+    def ensure_setup(self) -> None:
+        """Print a new setup code if the account has no password and none is waiting."""
+        if not self.has_password():
+            self.setup.ensure()
+
+    def claim(self, code: str, password: str, password2: str, client: str, local: bool) -> str | None:
         """First login. Returns an error message, or None when the password was set."""
         if self.has_password():
             return "the password is already set; log in instead"
-        if not is_lan(client):
+        if not local:
             return "the first login is allowed only from the local network"
-        if not self.setup_code or not hmac.compare_digest(code.strip(), self.setup_code):
-            self._fail(client)
+        key = limit_key(client, self.user)
+        if self.limiter.blocked(key):
+            return "too many tries; wait 15 minutes"
+
+        def save():
+            if password != password2:
+                raise ClaimError("the two passwords are not the same")
+            if err := check_policy(password):
+                raise ClaimError(err)
+            pw_hash = hash_password(password)
+            with self._lock:
+                data = self._load()
+                if self._stored_hash(data):
+                    raise ClaimError("the password is already set; log in instead")
+                self._put_hash(data, pw_hash)
+                data["sessions"] = {}
+                self._save(data)
+
+        try:
+            ok = self.setup.use(code, save)
+        except ClaimError as e:
+            return str(e)
+        except SetupBusyError:
+            return "another first login is running; try again in a moment"
+        if not ok:
+            self.limiter.fail(key)
+            log(f"setup failed user={self.user} client={client} reason=wrong setup code")
+            self.ensure_setup()
             return "wrong setup code (it is printed in the server log)"
-        if err := self._weak(password):
-            return err
-        self._set_password(password)
-        self.setup_code = None
+        self.limiter.success(key)
+        log(f"password set user={self.user} client={client}")
         return None
 
-    def change_password(self, old: str, new: str) -> str | None:
-        if not self.check_password(old):
+    # -- sign-in (S-PASS-3, S-PASS-5, S-RATE-*) --
+    def login(self, user: str, password: str, client: str) -> tuple[str | None, str]:
+        """Returns (session token, "") or (None, message). The message never says whether the user exists."""
+        name = user.strip()
+        key = limit_key(client, name)
+        if self.limiter.blocked(key):
+            log(f"login refused user={name!r} client={client} reason=rate limit")
+            return None, "too many tries; wait 15 minutes"
+        stored = self._stored_hash(self._load())
+        if name.lower() != self.user.lower() or not stored:
+            verify_dummy(password)
+            ok, rehash = False, False
+            reason = "unknown user" if stored else "no password set"
+        else:
+            ok, rehash = verify(password, stored)
+            reason = "wrong password"
+        if not ok:
+            self.limiter.fail(key)
+            log(f"login failed user={name!r} client={client} reason={reason}")
+            return None, "wrong user or password"
+        self.limiter.success(key)
+        if rehash:
+            new_hash = hash_password(password)
+            with self._lock:
+                data = self._load()
+                if self._stored_hash(data) == stored:
+                    self._put_hash(data, new_hash)
+                    self._save(data)
+            log(f"password hash upgraded to argon2id user={self.user}")
+        log(f"login ok user={self.user} client={client}")
+        return self.make_session(), ""
+
+    def change_password(self, old: str, new: str, keep_token: str | None = None) -> str | None:
+        """Ends every other session of the account (S-SESS-4)."""
+        stored = self._stored_hash(self._load())
+        if not stored or not verify(old, stored)[0]:
             return "the current password is wrong"
-        if err := self._weak(new):
+        if err := check_policy(new):
             return err
-        self._set_password(new)
+        new_hash = hash_password(new)
+        keep = hash_token(keep_token) if keep_token else None
+        with self._lock:
+            data = self._load()
+            self._put_hash(data, new_hash)
+            data["sessions"] = {k: v for k, v in (data.get("sessions") or {}).items() if k == keep}
+            self._save(data)
+        log(f"password changed user={self.user}")
         return None
-
-    @staticmethod
-    def _weak(password: str) -> str | None:
-        if len(password) < MIN_PASSWORD:
-            return f"use at least {MIN_PASSWORD} characters"
-        return None
-
-    def _set_password(self, password: str) -> None:
-        data = self._load()
-        salt = secrets.token_bytes(16)
-        data.update(user=USER, salt=salt.hex(), hash=_hash(password, salt), epoch=int(data.get("epoch", 1)) + 1)
-        self._save(data)          # a new epoch ends every old session
-
-    def check_password(self, password: str) -> bool:
-        data = self._load()
-        if not data.get("hash"):
-            return False
-        return hmac.compare_digest(_hash(password, bytes.fromhex(data["salt"])), data["hash"])
 
     def reset(self) -> None:
-        """Forget the password (CLI only). The next start prints a new setup code."""
-        data = self._load()
-        for k in ("hash", "salt"):
-            data.pop(k, None)
-        data["epoch"] = int(data.get("epoch", 1)) + 1
-        self._save(data)
-        self.setup_code = secrets.token_urlsafe(9)
-
-    # -- login throttle --
-    def locked(self, client: str | None) -> bool:
+        """Forget the password and end every session (CLI only, S-SETUP-7)."""
         with self._lock:
-            fails, until = self._fails.get(client or "?", (0, 0.0))
-            return until > time.time()
+            data = self._load()
+            for k in ("pw_hash", "hash", "salt"):
+                data.pop(k, None)
+            data["sessions"] = {}
+            self._save(data)
 
-    def _fail(self, client: str | None) -> None:
-        with self._lock:
-            fails, _ = self._fails.get(client or "?", (0, 0.0))
-            fails += 1
-            self._fails[client or "?"] = (fails, time.time() + LOCK_SECONDS if fails >= MAX_FAILS else 0.0)
-
-    def login(self, user: str, password: str, client: str | None) -> str | None:
-        """Returns a session token, or None."""
-        if self.locked(client):
-            return None
-        if user.strip() == USER and self.check_password(password):
-            with self._lock:
-                self._fails.pop(client or "?", None)
-            return self.make_session()
-        self._fail(client)
-        return None
-
-    # -- sessions (signed cookie: user|expiry|epoch|mac) --
+    # -- sessions (S-SESS-1..6) --
     def make_session(self) -> str:
-        data = self._load()
-        body = f"{USER}|{int(time.time()) + SESSION_HOURS * 3600}|{data.get('epoch', 1)}"
-        mac = hmac.new(bytes.fromhex(data["secret"]), body.encode(), hashlib.sha256).hexdigest()
-        return f"{body}|{mac}"
+        """New random token at each sign-in (S-SESS-5); only its SHA-256 is stored (S-SESS-3)."""
+        token = new_token()
+        now = int(time.time())
+        with self._lock:
+            data = self._load()
+            data.setdefault("sessions", {})[hash_token(token)] = {"created": now, "exp": now + SESSION_SECONDS}
+            self._save(data)
+        return token
 
     def check_session(self, token: str | None) -> bool:
-        if not token or token.count("|") != 3:
+        if not token or len(token) > 200:
             return False
         data = self._load()
-        if not data.get("hash"):
+        if not self._stored_hash(data):
             return False
-        body, mac = token.rsplit("|", 1)
-        want = hmac.new(bytes.fromhex(data["secret"]), body.encode(), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(mac, want):
-            return False
-        user, expiry, epoch = body.split("|")
-        return user == USER and int(expiry) > time.time() and int(epoch) == int(data.get("epoch", 1))
+        s = (data.get("sessions") or {}).get(hash_token(token))
+        return bool(s) and s.get("exp", 0) > time.time()
+
+    def end_session(self, token: str | None) -> None:
+        if not token:
+            return
+        with self._lock:
+            data = self._load()
+            if (data.get("sessions") or {}).pop(hash_token(token), None) is not None:
+                self._save(data)
+
+
+def _keep_owner(tmp: Path, target: Path) -> None:
+    """`docker exec ... reset-password` runs as root: give the new file the owner of the old one (or
+    PUID:PGID), so the server, running as PUID, can still read it."""
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return
+    try:
+        st = target.stat()
+        uid, gid = st.st_uid, st.st_gid
+    except FileNotFoundError:
+        try:
+            uid, gid = int(os.environ["PUID"]), int(os.environ["PGID"])
+        except (KeyError, ValueError):
+            return
+    try:
+        os.chown(tmp, uid, gid)
+    except OSError:
+        pass

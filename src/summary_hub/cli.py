@@ -731,10 +731,11 @@ def cmd_serve(args) -> int:
 
 
 def cmd_reset_password(args) -> int:
-    from .auth import USER, Auth
+    from .auth import Auth, username
     s = load_settings()
-    Auth(s.data_dir / "auth.json").reset()
-    print(f"password for {USER} removed. Restart 'summary-hub serve'; it prints a new setup code for the first login.")
+    Auth(s.data_dir / "auth.json", announce=None).reset()
+    print(f"Password for {username()} removed and every session signed out. The server log shows a new setup code "
+          "within a minute (or when you open the web UI); no restart needed. Unraid: Docker, then Logs.")
     return 0
 
 
@@ -844,7 +845,7 @@ def main(argv: list[str] | None = None) -> int:
     sv.add_argument("--workers", type=int, default=None, help="default SUMMARY_HUB_WORKERS or 2")
     sv.set_defaults(fn=cmd_serve)
 
-    rp = sub.add_parser("reset-password", help="forget the web password; the next start prints a new setup code")
+    rp = sub.add_parser("reset-password", help="forget the web password and end all sessions; the server log shows a new setup code")
     rp.set_defaults(fn=cmd_reset_password)
 
     ck = sub.add_parser("check", help="show settings and test the AI endpoints")
