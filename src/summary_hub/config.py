@@ -12,6 +12,8 @@ from pathlib import Path
 
 import yaml
 
+from .signin2 import SSOSettings
+
 
 def _load_yaml(path: Path | None, default_name: str) -> dict:
     if path and path.is_file():
@@ -53,6 +55,12 @@ class Settings:
     sophub_token: str = ""               # SUMMARY_HUB_SOPHUB_TOKEN (SOP-Hub login token Joseph pastes in; never logged)
     sophub_workspace: str = ""           # SUMMARY_HUB_SOPHUB_WORKSPACE (name or id; empty = the only one)
     digest_hour: int = 7                 # SUMMARY_HUB_DIGEST_HOUR (0-23, container time); -1 = no daily digest
+    sso: SSOSettings = field(default_factory=SSOSettings, repr=False)  # OIDC_*: single sign-on, off until set
+
+    @property
+    def key_file(self) -> Path:
+        """AES-256-GCM key for the authenticator secret (S-2FA-2): next to auth.json, never inside it."""
+        return self.data_dir / "signin.key"
 
     @property
     def work_dir(self) -> Path:
@@ -118,6 +126,7 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         sophub_url=(env.get("SUMMARY_HUB_SOPHUB_URL") or "").strip().rstrip("/"),
         sophub_token=(env.get("SUMMARY_HUB_SOPHUB_TOKEN") or "").strip(),
         sophub_workspace=(env.get("SUMMARY_HUB_SOPHUB_WORKSPACE") or "").strip(),
+        sso=SSOSettings.from_env(env),
     )
 
 
