@@ -35,6 +35,9 @@ First login: user aon0829. Open the web UI from your local network (not through 
   <Requires>An OpenAI-compatible AI endpoint (OmniRoute and/or AI-Hub) with an API key. Internet access to download videos.</Requires>
   <Date>2026-12-20</Date>
   <Changes>
+### 0.7.0
+AoN Sign-In 2.0.1. Optional second step: Settings &gt; Sign-in security turns on a code from an authenticator app and shows 10 backup codes; the secret is encrypted with signin.key in the data folder (back it up with the data). Optional single sign-on, off until OIDC Issuer, Client ID and Redirect URL are set; the admin links it by hand. New optional variables OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_REDIRECT_URL, OIDC_PROVIDER_2FA. reset-password also removes the second step and the single sign-on link.
+
 ### 0.6.1
 AoN Sign-In 1.0.2: a request from a trusted proxy that carries a forwarding header but no usable X-Forwarded-For is no longer treated as local. This only matters if Trusted proxies is set. No setting changes.
 
