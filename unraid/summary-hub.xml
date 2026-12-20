@@ -27,7 +27,7 @@ AI comes only from your own OpenAI-compatible endpoints (OmniRoute and AI-Hub). 
 
 Drop files in the Processing share (courses in Processing/courses/, books in Processing/books/) or paste links in the web UI. Downloaded media is kept until you approve deleting it in the Cleanup page.
 
-First login: user aon0829. Open the web UI from your local network and enter the setup code printed in this container's log, then choose your password. Forgot it? Run "summary-hub reset-password" in the container console and restart.
+First login: user aon0829. Open the web UI from your local network (not through a tunnel) and enter the setup code (XXXX-XXXX-XXXX-XXXX) printed in this container's log, then choose your password (at least 12 characters). Forgot it? Run "summary-hub reset-password" in the container console; the log shows a new setup code within a minute, no restart needed.
   </Overview>
 
   <Category>Productivity: Tools:Utilities MediaApp:Video</Category>
@@ -99,6 +99,9 @@ Videos, courses and books to Markdown notes and Claude skills, using your own AI
   <Config Name="Channel check every (hours)" Target="SUMMARY_HUB_WATCH_EVERY" Default="6" Mode="" Description="How often watched YouTube channels are checked for new videos" Type="Variable" Display="advanced" Required="false" Mask="false">6</Config>
   <Config Name="Morning digest hour" Target="SUMMARY_HUB_DIGEST_HOUR" Default="7" Mode="" Description="Hour of the day (0-23, uses the TZ setting) for the morning digest note and the business-ideas scan; -1 = off" Type="Variable" Display="advanced" Required="false" Mask="false">7</Config>
   <Config Name="Catalog backups kept" Target="SUMMARY_HUB_BACKUP_KEEP" Default="7" Mode="" Description="Daily copies of the catalog kept in the appdata folder (0 = off)" Type="Variable" Display="advanced" Required="false" Mask="false">7</Config>
+  <Config Name="Sign-in user name" Target="AUTH_USERNAME" Default="aon0829" Mode="" Description="Web UI user. There is no password at first: the container log (Docker, then Logs) shows a setup code; open the web UI from your LAN and enter it to choose the password" Type="Variable" Display="advanced" Required="false" Mask="false">aon0829</Config>
+  <Config Name="Trusted proxies" Target="TRUSTED_PROXIES" Default="" Mode="" Description="Optional. Comma list of reverse-proxy IPs or CIDRs whose X-Forwarded-For is read. Leave empty for a Cloudflare tunnel: tunnel traffic is then never treated as local" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="CORS origins" Target="CORS_ORIGINS" Default="" Mode="" Description="Optional. Comma list of other full origins allowed to send signed-in requests. Usually empty" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="MCP token" Target="SUMMARY_HUB_MCP_TOKEN" Default="" Mode="" Description="Optional. A secret of 24+ characters that turns on the /mcp address, so Claude on other machines can search your library (send it as Authorization: Bearer). Empty = off" Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
   <Config Name="SOP-Hub address" Target="SUMMARY_HUB_SOPHUB_URL" Default="" Mode="" Description="Optional. Address of your SOP-Hub, for example http://aon-server.local:8080. Lets you send how-to notes to it as draft guides" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="SOP-Hub token" Target="SUMMARY_HUB_SOPHUB_TOKEN" Default="" Mode="" Description="Optional. Your SOP-Hub login token (browser developer tools, Local Storage, sophub_token). Lasts 30 days" Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
