@@ -1,6 +1,6 @@
 [project]
 name = "summary-hub"
-version = "0.6.0"
+version = "0.6.1"
 description = "Turn videos, courses and books into Markdown notes and Claude skills using OmniRoute and AI-Hub models."
 requires-python = ">=3.12"
 dependencies = [

@@ -35,6 +35,9 @@ First login: user aon0829. Open the web UI from your local network (not through 
   <Requires>An OpenAI-compatible AI endpoint (OmniRoute and/or AI-Hub) with an API key. Internet access to download videos.</Requires>
   <Date>2026-12-20</Date>
   <Changes>
+### 0.6.1
+AoN Sign-In 1.0.2: a request from a trusted proxy that carries a forwarding header but no usable X-Forwarded-For is no longer treated as local. This only matters if Trusted proxies is set. No setting changes.
+
 ### 0.6.0
 New web sign-in (AoN Sign-In Spec 1.0.1). Your password still works: log in once and it is stored again as argon2id. Back up auth.json in the appdata folder first; after that first sign-in, 0.5.x cannot read the password. The setup code now looks like XXXX-XXXX-XXXX-XXXX, new passwords need 12 characters, and the first login is refused through a Cloudflare tunnel. reset-password needs no restart. New settings: Sign-in user name, Trusted proxies, CORS origins.
 
