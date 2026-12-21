@@ -147,32 +147,40 @@ BASE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ title }} - Summary-Hub</title>
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--muted:#667085;--line:#e3e6ec;--accent:#2f6fde;--bad:#c0362c;--ok:#23824a}
-@media (prefers-color-scheme:dark){:root{--bg:#14171c;--card:#1d2128;--ink:#e6e8ec;--muted:#9aa3b2;--line:#2c323c;--accent:#6c9cf0;--bad:#f07167;--ok:#5cc98a}}
-*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
-header{display:flex;gap:18px;align-items:center;padding:10px 20px;background:var(--card);border-bottom:1px solid var(--line);flex-wrap:wrap}
-header b{font-size:17px}header a{color:var(--ink);text-decoration:none}header a.on{color:var(--accent);font-weight:600}
-main{max-width:1100px;margin:20px auto;padding:0 16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin-bottom:16px}
-h1{font-size:20px;margin:0 0 12px}h2{font-size:16px;margin:0 0 10px}
-table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;font-size:14px}
-th{color:var(--muted);font-weight:600}.muted{color:var(--muted)}.bad{color:var(--bad)}.ok{color:var(--ok)}
-.stats{display:flex;gap:14px;flex-wrap:wrap}.stat{background:var(--bg);border-radius:8px;padding:8px 14px;min-width:110px}
-.stat b{display:block;font-size:20px}
-input[type=text],input[type=password],textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit}
-button{padding:7px 14px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:#fff;font:inherit;cursor:pointer}
-button.plain{background:transparent;color:var(--accent)}button.danger{background:var(--bad);border-color:var(--bad)}
-form.inline{display:inline}.md{line-height:1.6;max-width:62em}.md h1{font-size:1.5em}.md h2{font-size:1.2em;margin-top:1.4em}.md ul,.md ol{padding-left:1.4em}.md code{background:#12151b;padding:1px 5px;border-radius:4px;font-size:.92em}.md table{border-collapse:collapse}.md th,.md td{border:1px solid #2a2f3a;padding:4px 8px}details.front{margin:10px 0}details.front summary{cursor:pointer;color:#8b93a5}
+/* Look: Readwise Reader. Rules in DESIGN.md. */
+:root{--bg:#fff;--side:#f7f7f8;--card:#fff;--soft:#f2f3f5;--line:#e6e7ea;--control:#8b9099;--ink:#1b1f24;--muted:#5f6670;--accent:#2f5bd3;--solid:#10161d;--solid-ink:#fff;--brand:#e4938e;--ok:#1a7f4b;--bad:#b42318;--on-bad:#fff;--serif:Charter,"Bitstream Charter",Georgia,"Times New Roman",serif;--mono:ui-monospace,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#10161d;--side:#151c23;--card:#1a222b;--soft:#222c36;--line:#2a353f;--control:#6b7785;--ink:#e8eaed;--muted:#9aa5b1;--accent:#8fb0ff;--solid:#e8eaed;--solid-ink:#10161d;--ok:#6fcf97;--bad:#f28b82;--on-bad:#10161d}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+body.shell{display:flex;min-height:100vh}
+aside.side{flex:none;width:220px;background:var(--side);border-right:1px solid var(--line);padding:20px 12px;position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column}
+.brandname{font:600 18px var(--serif);padding:0 10px 16px;display:flex;align-items:center;gap:8px}.brandname .dot{width:10px;height:10px;border-radius:50%;background:var(--brand)}
+aside.side nav{display:flex;flex-direction:column;gap:1px}
+aside.side nav a{color:var(--ink);text-decoration:none;padding:6px 10px;border-radius:6px}aside.side nav a:hover{background:var(--soft)}
+aside.side nav a.on{background:var(--soft);font-weight:600;box-shadow:inset 3px 0 0 var(--brand)}
+aside.side .logout{margin-top:auto;padding:12px 2px 0}
+main{flex:1;min-width:0;max-width:1100px;margin:0 auto;padding:32px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:20px;margin-bottom:16px}
+h1,h2{font-family:var(--serif);font-weight:600}h1{font-size:26px;margin:0 0 14px}h2{font-size:18px;margin:0 0 10px}
+table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;font-size:14px}
+th{color:var(--muted);font-weight:500;font-size:13px}.muted{color:var(--muted)}.bad{color:var(--bad)}.ok{color:var(--ok)}
+.stats{display:flex;gap:12px;flex-wrap:wrap}.stat{background:var(--soft);border-radius:6px;padding:10px 14px;min-width:110px;color:var(--muted);font-size:13px}
+.stat b{display:block;font-size:20px;font-weight:600;color:var(--ink)}
+input[type=text],input[type=password],textarea{width:100%;padding:8px 10px;border:1px solid var(--control);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit}
+input:focus,textarea:focus,select:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button{padding:7px 16px;border-radius:999px;border:1px solid var(--solid);background:var(--solid);color:var(--solid-ink);font:inherit;font-weight:500;cursor:pointer}
+button.plain{background:transparent;color:var(--ink);border-color:var(--line)}button.plain:hover{background:var(--soft)}button.danger{background:var(--bad);border-color:var(--bad);color:var(--on-bad)}
+form.inline{display:inline}.md{font:17px/1.7 var(--serif);max-width:40em}.md h1{font-size:1.6em}.md h2{font-size:1.25em;margin-top:1.4em}.md ul,.md ol{padding-left:1.4em}.md code{font:.85em var(--mono);background:var(--soft);padding:1px 5px;border-radius:4px}.md table{border-collapse:collapse;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}.md th,.md td{border:1px solid var(--line);padding:4px 8px}details.front{margin:10px 0}details.front summary{cursor:pointer;color:var(--muted)}
 ul.codes{columns:2;list-style:none;padding:0}ul.codes li{margin:3px 0}img.qr{background:#fff;padding:8px}code.wrap{word-break:break-all}
-pre.note{white-space:pre-wrap;word-wrap:break-word;font:14px/1.55 ui-monospace,Consolas,monospace;margin:0}
-.msg{padding:8px 12px;border-radius:6px;background:var(--bg);margin-bottom:12px}
+pre.note{white-space:pre-wrap;word-wrap:break-word;font:14px/1.55 var(--mono);margin:0}
+.msg{padding:10px 14px;border-radius:6px;background:var(--soft);border-left:3px solid var(--brand);margin-bottom:16px}
 a{color:var(--accent)}
-</style></head><body>
-{% if nav %}<header><b>Summary-Hub</b>
+@media (max-width:760px){body.shell{display:block}aside.side{position:static;width:auto;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:12px}aside.side nav{flex-direction:row;flex-wrap:wrap}.brandname{padding-bottom:8px}aside.side .logout{padding-top:8px}main{padding:16px}}
+</style></head><body{% if nav %} class="shell"{% endif %}>
+{% if nav %}<aside class="side"><div class="brandname"><span class="dot"></span>Summary-Hub</div><nav>
 {% for href, label in [("/", "Queue"), ("/add", "Add"), ("/search", "Search"), ("/library", "Library"), ("/courses", "Courses"), ("/merge", "Merge"), ("/flashcards", "Flashcards"), ("/watch", "Watch"), ("/saved", "Saved"), ("/ideas", "Ideas"), ("/sophub", "SOP-Hub"), ("/skills", "Skills"), ("/costs", "Costs"), ("/cleanup", "Cleanup"), ("/settings", "Settings")] %}
 <a href="{{ href }}" class="{{ 'on' if active == href else '' }}">{{ label }}</a>{% endfor %}
-<form class="inline" method="post" action="/logout" style="margin-left:auto"><button class="plain">Log out</button></form>
-</header>{% endif %}
+</nav><form class="inline logout" method="post" action="/logout"><button class="plain">Log out</button></form>
+</aside>{% endif %}
 <main>{% if msg %}<div class="msg">{{ msg }}</div>{% endif %}{% block body %}{% endblock %}</main></body></html>"""
 
 T = {
