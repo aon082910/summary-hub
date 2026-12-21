@@ -148,8 +148,8 @@ BASE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ title }} - Summary-Hub</title>
 <style>
-/* Look: Readwise Reader. Rules in DESIGN.md. */
-:root{--bg:#fff;--side:#f7f7f8;--card:#fff;--soft:#f2f3f5;--line:#e6e7ea;--control:#8b9099;--ink:#1b1f24;--muted:#5f6670;--accent:#2f5bd3;--solid:#10161d;--solid-ink:#fff;--brand:#e4938e;--ok:#1a7f4b;--bad:#b42318;--on-bad:#fff;--serif:Charter,"Bitstream Charter",Georgia,"Times New Roman",serif;--mono:ui-monospace,Consolas,monospace}
+/* Layout: Readwise Reader. Colors: our own. Rules in DESIGN.md. */
+:root{--bg:#fff;--side:#f7f7f8;--card:#fff;--soft:#f2f3f5;--line:#e6e7ea;--control:#8b9099;--ink:#1b1f24;--muted:#5f6670;--accent:#2f5bd3;--solid:#10161d;--solid-ink:#fff;--brand:#5b8def;--ok:#1a7f4b;--bad:#b42318;--on-bad:#fff;--serif:Charter,"Bitstream Charter",Georgia,"Times New Roman",serif;--mono:ui-monospace,Consolas,monospace}
 @media (prefers-color-scheme:dark){:root{--bg:#10161d;--side:#151c23;--card:#1a222b;--soft:#222c36;--line:#2a353f;--control:#6b7785;--ink:#e8eaed;--muted:#9aa5b1;--accent:#8fb0ff;--solid:#e8eaed;--solid-ink:#10161d;--ok:#6fcf97;--bad:#f28b82;--on-bad:#10161d}}
 *{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
 body.shell{display:flex;min-height:100vh}

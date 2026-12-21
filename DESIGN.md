@@ -4,22 +4,22 @@ Read this before you change the page templates or the CSS in `src/summary_hub/we
 
 ## Reference
 
-**Readwise Reader** (readwise.io/read, the read-it-later and highlighting app). Reader is the best-known app for turning videos, articles and books into notes you keep, and Summary-Hub does the same job with AI summaries. Values below come from readwise.io/read (read 2026-12-20: Charter headings over an Inter-style sans body, 8px cards, 18px pill buttons, near-black `#10161d` buttons and dark surfaces `#151c23` / `#2a353f`, salmon brand `#e4938e`). Summary-Hub should feel like that:
+**Readwise Reader** (readwise.io/read, the read-it-later and highlighting app). Reader is the best-known app for turning videos, articles and books into notes you keep, and Summary-Hub does the same job with AI summaries. Values below come from readwise.io/read (read 2026-12-20: Charter headings over an Inter-style sans body, 8px cards, 18px pill buttons, near-black `#10161d` buttons and dark surfaces `#151c23` / `#2a353f`). Summary-Hub should feel like that:
 
 - A quiet left sidebar listing the sections. The current one has a soft gray fill and bold text.
 - A white reading page. Titles in a serif (Charter, then Georgia), body in the system sans.
 - Notes read like a book page: 17px serif text, about 40em wide, generous line height.
 - Few boxes: white cards with a thin line and 8px corners, no shadow.
 - Pill buttons. The main one is near-black; quiet ones have no fill.
-- Salmon only as a small mark (the current sidebar item's edge, the brand dot), never for text.
+- Light blue only as a small mark (the current sidebar item's edge, the brand dot), never for text.
 - A dark theme that follows the system, built from Reader's own dark surfaces.
 
 What we change on purpose:
 
 - System fonts only; Charter is used only when the computer has it (Georgia and the system serif after it).
-- Links and focus use one blue (`#2f5bd3` light, `#8fb0ff` dark); Reader's salmon fails AA as text.
+- Links and focus use one blue (`#2f5bd3` light, `#8fb0ff` dark). The mark color is a lighter blue of our own; Reader's salmon is not used.
 - On a phone the sidebar becomes a wrapping row of links above the page.
-- No Readwise logo or wording.
+- No Readwise logo, main color or wording.
 
 ## Colors
 
@@ -35,7 +35,7 @@ What we change on purpose:
 | `--muted` | `#5f6670` | `#9aa5b1` | Meta, labels. |
 | `--accent` | `#2f5bd3` | `#8fb0ff` | Links, current tab text, focus. |
 | `--solid` / `--solid-ink` | `#10161d` / `#ffffff` | `#e8eaed` / `#10161d` | Main button. |
-| `--brand` | `#e4938e` | `#e4938e` | Small marks only. |
+| `--brand` | `#5b8def` | `#5b8def` | Small marks only. |
 | `--ok` | `#1a7f4b` | `#6fcf97` | Done, running. |
 | `--bad` | `#b42318` | `#f28b82` | Failed, delete. |
 
@@ -82,6 +82,6 @@ What we change on purpose:
 ## Do not
 
 - Do not load fonts or scripts from outside.
-- Do not use salmon for text.
+- Do not use `--brand` for text.
 - Do not use shadows or stripes.
 - Do not hard-code colors in rules; use the tokens.
