@@ -25,7 +25,8 @@ from . import __version__, books, courses, intake, mdview, runner, skills, sourc
 from . import auth as auth_mod
 from .aon_signin import OIDC_STATE_TTL, SECOND_STEP_TTL, Proxies, SESSION_MAX_AGE, hash_token, session_cookie
 from .auth import MIN_PASSWORD, SESSION_SECONDS, STEP, Auth
-from .signin2 import BLOCKED as S_BLOCKED, DONE, ENDED, LINKED, STEP as S_STEP, SecondStepError, qr_data_uri
+from .aon_signin.one_account import (BLOCKED as S_BLOCKED, BUSY, DONE, ENDED, LINKED, STEP as S_STEP,
+                                     SecondStepError, qr_data_uri)
 from .config import Settings, load_settings
 from .library import Catalog
 
@@ -467,8 +468,19 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
     s = s or load_settings()
     auth = Auth(s.data_dir / "auth.json", announce=announce or auth_mod.announce_code, key_file=s.key_file,
                 sso=s.sso, sso_http=sso_http)
-    auth.sealer.ensure()                   # the key for authenticator secrets, made at first start (S-2FA-2)
-    if not s.sso.enabled:
+    if auth.sealer.ensure():               # the key for authenticator secrets, made at first start (S-2FA-2)
+        auth_mod.log(f"made a new key file {auth.sealer.path} for the authenticator secret: back it up with "
+                     "auth.json, or every authenticator must be set up again")
+        try:
+            on = auth.security.is_on()
+        except SecondStepError:
+            on = False
+        if on:
+            auth_mod.log("the second step is on but its key file was missing: the old secret cannot be opened; "
+                         "sign in with a backup code, or run reset-password")
+    if s.sso.problem:
+        auth_mod.log(f"single sign-on is off: {s.sso.problem}")
+    elif not s.sso.enabled:
         auth_mod.log("single sign-on is off (OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_REDIRECT_URL are not all set)")
     proxies, bad = Proxies.parse(os.environ.get("TRUSTED_PROXIES", ""))   # S-NET-1: empty = trust nobody
     for b in bad:
@@ -604,7 +616,10 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
         token, msg = auth.login(user, password, who)
         if msg == STEP:                    # S-2FA-5: no session until the code is right
             auth.end_session(request.cookies.get(COOKIE))
-            return step_page(request, auth.two.begin_step(who).token)
+            begun = auth.two.begin_step(who)
+            if begun.result == BUSY:       # too many second steps are waiting: no session, no token
+                return page("login.html", request, 503, nav=False, user=user, msg=begun.message, sso=s.sso.enabled)
+            return step_page(request, begun.token)
         if not token:
             status = 429 if msg.startswith("too many") else 401
             return page("login.html", request, status, nav=False, user=user, msg=msg, sso=s.sso.enabled)
@@ -729,7 +744,10 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
     def security_off(request: Request, password: str = Form(""), code: str = Form("")):
         if err := auth.confirm_owner(client(request)[0], password, code):
             return security_page(request, 400, msg=err)
-        auth.security.turn_off()
+        try:
+            auth.security.turn_off()
+        except SecondStepError as e:       # while single sign-on is linked: unlink first (S-2FA-3)
+            return security_page(request, 400, msg=str(e))
         auth_mod.log(f"second step turned off user={auth.user} client={client(request)[0]}")
         return back("/settings/security", "the second step is off")
 

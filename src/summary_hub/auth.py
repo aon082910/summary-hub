@@ -1,4 +1,4 @@
-"""Web sign-in on the AoN Sign-In Spec 2.0.1 (vendored module in ./aon_signin).
+"""Web sign-in on the AoN Sign-In Spec 2.1.0 (vendored module in ./aon_signin).
 
 One account. Its name comes from AUTH_USERNAME (default aon0829); it is the admin (S-ACCT-1, S-ACCT-3).
 No password ships with the app (S-ACCT-2): the first password is set with a one-time setup code that
@@ -10,7 +10,7 @@ still work: they are read in the module's `$scrypt$` form and replaced with argo
 sign-in (S-PASS-2, S-PASS-3).
 
 auth.json also holds `security`: the optional second step (authenticator secret sealed with the key in
-<data_dir>/signin.key, backup code hashes) and the single sign-on link. That logic is in signin2.py; here
+<data_dir>/signin.key, backup code hashes) and the single sign-on link. That logic is in aon_signin/one_account.py; here
 is only its storage (FileStore) and the password check around it.
 
 `summary-hub reset-password` clears the password, the second step, the SSO link and every session. The
@@ -43,7 +43,9 @@ from .aon_signin import (
     verify_dummy,
 )
 from .aon_signin.passwords import MIN_PASSWORD_LEN
-from .signin2 import SSO, Sealer, Security, SignIn2, SSOSettings
+from .aon_signin.one_account import Security, SignIn2
+from .aon_signin.seal import Sealer
+from .aon_signin.sso import SSO, SSOSettings
 
 DEFAULT_USER = "aon0829"
 MIN_PASSWORD = MIN_PASSWORD_LEN     # 12 (S-PASS-4)
@@ -80,7 +82,7 @@ class ClaimError(Exception):
 
 
 class FileStore:
-    """signin2.Store for the "security" key of auth.json: compare-and-swap under the Auth lock, with a fresh
+    """one_account.Store for the "security" key of auth.json: compare-and-swap under the Auth lock, with a fresh
     read of the file each time, so one code or one backup code works once (S-2FA-1)."""
 
     def __init__(self, auth: "Auth"):

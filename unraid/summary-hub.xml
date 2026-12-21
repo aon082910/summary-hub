@@ -33,8 +33,11 @@ First login: user aon0829. Open the web UI from your local network (not through 
   <Category>Productivity: Tools:Utilities MediaApp:Video</Category>
   <ExtraSearchTerms>summary summarize notes markdown video youtube facebook reels course book epub pdf transcript ai skill obsidian</ExtraSearchTerms>
   <Requires>An OpenAI-compatible AI endpoint (OmniRoute and/or AI-Hub) with an API key. Internet access to download videos.</Requires>
-  <Date>2026-12-20</Date>
+  <Date>2026-12-21</Date>
   <Changes>
+### 0.8.0
+AoN Sign-In 2.1.0. Your account, second step, backup codes and single sign-on link keep working. Turning off the second step now asks you to remove the single sign-on link first. If you reach the app through the Cloudflare tunnel or a reverse proxy, set Trusted proxies: since AoN Sign-In 2.1, 50 failed sign-ins in 15 minutes from one address block that address for every user, so with it empty 50 wrong tries by anyone lock everyone out for up to 15 minutes. Back up signin.key with the database.
+
 ### 0.7.0
 AoN Sign-In 2.0.1. Optional second step: Settings &gt; Sign-in security turns on a code from an authenticator app and shows 10 backup codes; the secret is encrypted with signin.key in the data folder (back it up with the data). Optional single sign-on, off until OIDC Issuer, Client ID and Redirect URL are set; the admin links it by hand. New optional variables OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_REDIRECT_URL, OIDC_PROVIDER_2FA. reset-password also removes the second step and the single sign-on link.
 
@@ -109,7 +112,7 @@ Videos, courses and books to Markdown notes and Claude skills, using your own AI
   <Config Name="Morning digest hour" Target="SUMMARY_HUB_DIGEST_HOUR" Default="7" Mode="" Description="Hour of the day (0-23, uses the TZ setting) for the morning digest note and the business-ideas scan; -1 = off" Type="Variable" Display="advanced" Required="false" Mask="false">7</Config>
   <Config Name="Catalog backups kept" Target="SUMMARY_HUB_BACKUP_KEEP" Default="7" Mode="" Description="Daily copies of the catalog kept in the appdata folder (0 = off)" Type="Variable" Display="advanced" Required="false" Mask="false">7</Config>
   <Config Name="Sign-in user name" Target="AUTH_USERNAME" Default="aon0829" Mode="" Description="Web UI user. There is no password at first: the container log (Docker, then Logs) shows a setup code; open the web UI from your LAN and enter it to choose the password" Type="Variable" Display="advanced" Required="false" Mask="false">aon0829</Config>
-  <Config Name="Trusted proxies" Target="TRUSTED_PROXIES" Default="" Mode="" Description="Optional. Comma list of reverse-proxy IPs or CIDRs whose X-Forwarded-For is read. Leave empty for a Cloudflare tunnel: tunnel traffic is then never treated as local" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Trusted proxies" Target="TRUSTED_PROXIES" Default="" Mode="" Description="Comma list of IPs or CIDRs of the Cloudflare tunnel or reverse proxy whose X-Forwarded-For is read (the client= address in a sign-in log line). Set it behind a tunnel or proxy: since AoN Sign-In 2.1, 50 failed sign-ins in 15 minutes from one address block that address for every user, and with it empty every visitor has the proxy address. Traffic through a proxy is never treated as local" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="CORS origins" Target="CORS_ORIGINS" Default="" Mode="" Description="Optional. Comma list of other full origins allowed to send signed-in requests. Usually empty" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="Single sign-on issuer" Target="OIDC_ISSUER" Default="" Mode="" Description="Optional. OpenID Connect provider address, for example https://auth.example.com (Authelia). Single sign-on stays off until issuer, client ID and callback address are all set" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="Single sign-on client ID" Target="OIDC_CLIENT_ID" Default="" Mode="" Description="Optional. The client ID registered at the provider" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>

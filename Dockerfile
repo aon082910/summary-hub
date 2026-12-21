@@ -26,7 +26,8 @@ COPY pyproject.toml README.md ./
 COPY src ./src
 RUN pip install ".[mcp]" \
  && if [ "$WITH_LOCAL_STT" = "1" ]; then pip install ".[local]"; fi \
- && summary-hub --version
+ && summary-hub --version \
+ && python -c "import summary_hub.aon_signin.one_account, summary_hub.aon_signin.seal, summary_hub.aon_signin.sso, segno, cryptography"
 
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod 755 /entrypoint.sh

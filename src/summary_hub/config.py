@@ -12,7 +12,7 @@ from pathlib import Path
 
 import yaml
 
-from .signin2 import SSOSettings
+from .aon_signin.sso import SSOSettings
 
 
 def _load_yaml(path: Path | None, default_name: str) -> dict:
