@@ -1,4 +1,4 @@
-"""The second step and single sign-on through Summary-Hub's pages (AoN Sign-In 2.0.1, signin2.py), and the
+"""The second step and single sign-on through Summary-Hub's pages (AoN Sign-In 2.1.0, aon_signin/one_account.py), and the
 auth.json store behind them.
 
 Every client posts like a browser on a plain-HTTP LAN address: a real Origin, no Sec-Fetch-Site."""
@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 import oidc_fake
 from summary_hub import auth as auth_mod, web
 from summary_hub.aon_signin import totp_code
-from summary_hub.signin2 import SSOSettings
+from summary_hub.aon_signin.sso import SSOSettings
 from test_p2 import settings
 from test_p5 import LAN, PW, SAME, app_for, claim, client
 
@@ -141,6 +141,29 @@ def test_turn_off_and_new_backup_codes_need_password_and_code(logged_in, app):
     assert r.status_code == 303 and not app.state.auth.security.is_on()
     sign_out(logged_in)
     assert login(logged_in).headers["location"] == "/"          # one step again
+
+
+def test_turn_off_while_sso_is_linked_shows_the_message(logged_in, app):
+    """2.1: turn_off() raises SecondStepError while the link exists; the page shows it (S-2FA-3), no 500."""
+    secret, codes = enrol(logged_in)
+    app.state.auth.security.bind("https://idp.example|u-1")
+    r = logged_in.post("/settings/security/off", data={"password": PW, "code": codes[0]})
+    assert r.status_code == 400 and "Remove the single sign-on link first." in r.text
+    assert app.state.auth.security.is_on() and app.state.auth.security.oidc_key()
+    app.state.auth.security.unbind()
+    r = logged_in.post("/settings/security/off", data={"password": PW, "code": codes[1]})
+    assert r.status_code == 303 and not app.state.auth.security.is_on()
+
+
+def test_too_many_waiting_second_steps_show_a_message(logged_in, app, monkeypatch):
+    """2.1: begin_step can answer BUSY (no token). The page says so; it sets no step cookie and no session."""
+    enrol(logged_in)
+    sign_out(logged_in)
+    from summary_hub.aon_signin import PendingFullError
+    monkeypatch.setattr(app.state.auth.two.steps, "begin", lambda account: (_ for _ in ()).throw(PendingFullError()))
+    r = login(logged_in)
+    assert r.status_code == 503 and "Too many sign-ins are waiting" in r.text
+    assert web.STEP_COOKIE not in r.headers.get("set-cookie", "") and web.COOKIE not in r.cookies
 
 
 def test_no_backup_codes_left_sends_to_the_security_page(logged_in, app):
