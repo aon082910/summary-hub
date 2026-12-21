@@ -33,8 +33,11 @@ First login: user aon0829. Open the web UI from your local network (not through 
   <Category>Productivity: Tools:Utilities MediaApp:Video</Category>
   <ExtraSearchTerms>summary summarize notes markdown video youtube facebook reels course book epub pdf transcript ai skill obsidian</ExtraSearchTerms>
   <Requires>An OpenAI-compatible AI endpoint (OmniRoute and/or AI-Hub) with an API key. Internet access to download videos.</Requires>
-  <Date>2026-12-20</Date>
+  <Date>2026-12-21</Date>
   <Changes>
+### 0.8.0
+AoN Sign-In 2.1.0. Your account, second step, backup codes and single sign-on link keep working. Turning off the second step now asks you to remove the single sign-on link first. If you reach the app through the Cloudflare tunnel or a reverse proxy, set Trusted proxies: since AoN Sign-In 2.1, 50 failed sign-ins in 15 minutes from one address block that address for every user, so with it empty 50 wrong tries by anyone lock everyone out for up to 15 minutes. Back up signin.key with the database.
+
 ### 0.7.0
 AoN Sign-In 2.0.1. Optional second step: Settings &gt; Sign-in security turns on a code from an authenticator app and shows 10 backup codes; the secret is encrypted with signin.key in the data folder (back it up with the data). Optional single sign-on, off until OIDC Issuer, Client ID and Redirect URL are set; the admin links it by hand. New optional variables OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_REDIRECT_URL, OIDC_PROVIDER_2FA. reset-password also removes the second step and the single sign-on link.
 
