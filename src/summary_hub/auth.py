@@ -1,4 +1,4 @@
-"""Web sign-in on the AoN Sign-In Spec 1.0.2 (vendored module in ./aon_signin).
+"""Web sign-in on the AoN Sign-In Spec 2.0.1 (vendored module in ./aon_signin).
 
 One account. Its name comes from AUTH_USERNAME (default aon0829); it is the admin (S-ACCT-1, S-ACCT-3).
 No password ships with the app (S-ACCT-2): the first password is set with a one-time setup code that
@@ -9,8 +9,13 @@ is printed to the server log only (S-SETUP-2, S-SETUP-3), and only from a local 
 still work: they are read in the module's `$scrypt$` form and replaced with argon2id at the next
 sign-in (S-PASS-2, S-PASS-3).
 
-`summary-hub reset-password` clears the password and every session. The running server notices on its
-next sign-in page, setup page or health check and prints a new setup code (S-SETUP-7).
+auth.json also holds `security`: the optional second step (authenticator secret sealed with the key in
+<data_dir>/signin.key, backup code hashes) and the single sign-on link. That logic is in signin2.py; here
+is only its storage (FileStore) and the password check around it.
+
+`summary-hub reset-password` clears the password, the second step, the SSO link and every session. The
+running server notices on its next sign-in page, setup page or health check and prints a new setup code
+(S-SETUP-7).
 """
 from __future__ import annotations
 
@@ -23,7 +28,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from .aon_signin import (
     Limiter,
@@ -38,11 +43,13 @@ from .aon_signin import (
     verify_dummy,
 )
 from .aon_signin.passwords import MIN_PASSWORD_LEN
+from .signin2 import SSO, Sealer, Security, SignIn2, SSOSettings
 
 DEFAULT_USER = "aon0829"
 MIN_PASSWORD = MIN_PASSWORD_LEN     # 12 (S-PASS-4)
 SESSION_DAYS = 14                   # at most 30 (S-SESS-4)
 SESSION_SECONDS = SESSION_DAYS * 86400
+STEP = "step"                       # login(): the password is right and the second step is on
 _LEGACY_SCRYPT_LN = 14              # Summary-Hub 0.5.x: scrypt n=2**14, r=8, p=1, 32-byte key, hex
 
 
@@ -72,16 +79,45 @@ class ClaimError(Exception):
     """The new password was refused; the setup code stays valid (S-SETUP-9)."""
 
 
+class FileStore:
+    """signin2.Store for the "security" key of auth.json: compare-and-swap under the Auth lock, with a fresh
+    read of the file each time, so one code or one backup code works once (S-2FA-1)."""
+
+    def __init__(self, auth: "Auth"):
+        self.auth = auth
+
+    def load(self) -> str | None:
+        return self.auth._load().get("security")
+
+    def swap(self, old: str | None, new: str | None) -> bool:
+        with self.auth._lock:
+            data = self.auth._load()
+            if data.get("security") != old:
+                return False
+            if new is None:
+                data.pop("security", None)
+            else:
+                data["security"] = new
+            self.auth._save(data)
+            return True
+
+
 @dataclass
 class Auth:
     path: Path                                          # <data_dir>/auth.json
     announce: Callable[[str], None] | None = announce_code
     limiter: Limiter = field(default_factory=Limiter)   # 10 failures / 15 minutes (S-RATE-1)
     _lock: threading.RLock = field(default_factory=threading.RLock)
+    key_file: Path | None = None                        # signin.key next to auth.json when None
+    sso: SSOSettings | None = None
+    sso_http: Any = None                                # tests replace the provider requests
 
     def __post_init__(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.setup = SetupCode(self.announce, start=False)
+        self.sealer = Sealer(self.key_file or self.path.with_name("signin.key"))
+        self.security = Security(FileStore(self), self.sealer, self.user, "Summary-Hub")
+        self.two = SignIn2(self.security, self.limiter, SSO(self.sso or SSOSettings(), self.sso_http), log)
 
     @property
     def user(self) -> str:
@@ -175,7 +211,9 @@ class Auth:
 
     # -- sign-in (S-PASS-3, S-PASS-5, S-RATE-*) --
     def login(self, user: str, password: str, client: str) -> tuple[str | None, str]:
-        """Returns (session token, "") or (None, message). The message never says whether the user exists."""
+        """Returns (session token, "") or (None, message). The message never says whether the user exists.
+        With the second step on, a right password returns (None, STEP) and makes no session: the try stays
+        counted until the code is right (S-2FA-5); call self.two.begin_step next."""
         name = user.strip()
         key = limit_key(client, name)
         if self.limiter.blocked(key):
@@ -193,7 +231,6 @@ class Auth:
             self.limiter.fail(key)
             log(f"login failed user={name!r} client={client} reason={reason}")
             return None, "wrong user or password"
-        self.limiter.success(key)
         if rehash:
             new_hash = hash_password(password)
             with self._lock:
@@ -202,8 +239,33 @@ class Auth:
                     self._put_hash(data, new_hash)
                     self._save(data)
             log(f"password hash upgraded to argon2id user={self.user}")
+        if self.security.is_on():
+            return None, STEP
+        self.limiter.success(key)
         log(f"login ok user={self.user} client={client}")
         return self.make_session(), ""
+
+    def confirm_owner(self, client: str, password: str, code: str, backup_ok: bool = True) -> str | None:
+        """Password plus a current code (or a backup code when backup_ok) for a change to the second step or
+        the SSO link. Returns an error message, or None when both are right. Wrong tries count in the limiter."""
+        key = limit_key(client, self.user)
+        if self.limiter.blocked(key):
+            return "too many tries; wait 15 minutes"
+        stored = self._stored_hash(self._load())
+        if not stored or not verify(password, stored)[0]:
+            self.limiter.fail(key)
+            log(f"security change refused user={self.user} client={client} reason=wrong password")
+            return "the password is wrong"
+        if self.security.is_on():
+            kind = self.security.check(code, backup_ok=backup_ok)
+            if not kind:
+                self.limiter.fail(key)
+                log(f"security change refused user={self.user} client={client} reason=wrong code")
+                return ("that code is not right" if backup_ok
+                        else "that authenticator code is not right (a backup code does not work here)")
+            if kind == "backup code":
+                log(f"backup code used user={self.user} client={client}")
+        return None
 
     def change_password(self, old: str, new: str, keep_token: str | None = None) -> str | None:
         """Ends every other session of the account (S-SESS-4)."""
@@ -223,33 +285,42 @@ class Auth:
         return None
 
     def reset(self) -> None:
-        """Forget the password and end every session (CLI only, S-SETUP-7)."""
+        """Forget the password, the second step and the SSO link, and end every session (CLI only, S-SETUP-7)."""
         with self._lock:
             data = self._load()
-            for k in ("pw_hash", "hash", "salt"):
+            for k in ("pw_hash", "hash", "salt", "security"):
                 data.pop(k, None)
             data["sessions"] = {}
             self._save(data)
 
     # -- sessions (S-SESS-1..6) --
-    def make_session(self) -> str:
-        """New random token at each sign-in (S-SESS-5); only its SHA-256 is stored (S-SESS-3)."""
+    def make_session(self, method: str = "password") -> str:
+        """New random token at each sign-in (S-SESS-5); only its SHA-256 is stored (S-SESS-3). method says how
+        it was made (password or sso): only a password session may link single sign-on (S-OIDC-8)."""
         token = new_token()
         now = int(time.time())
         with self._lock:
             data = self._load()
-            data.setdefault("sessions", {})[hash_token(token)] = {"created": now, "exp": now + SESSION_SECONDS}
+            data.setdefault("sessions", {})[hash_token(token)] = {"created": now, "exp": now + SESSION_SECONDS,
+                                                                  "method": method}
             self._save(data)
         return token
 
     def check_session(self, token: str | None) -> bool:
+        return self.session_method(token) is not None
+
+    def session_method(self, token: str | None) -> str | None:
+        """How a valid session was made ("password" or "sso"), or None when the cookie is not a valid session.
+        Sessions from 0.6.x and older have no method: they were made by a password."""
         if not token or len(token) > 200:
-            return False
+            return None
         data = self._load()
         if not self._stored_hash(data):
-            return False
+            return None
         s = (data.get("sessions") or {}).get(hash_token(token))
-        return bool(s) and s.get("exp", 0) > time.time()
+        if not s or s.get("exp", 0) <= time.time():
+            return None
+        return s.get("method") or "password"
 
     def end_session(self, token: str | None) -> None:
         if not token:

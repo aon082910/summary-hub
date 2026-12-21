@@ -1,6 +1,6 @@
 [project]
 name = "summary-hub"
-version = "0.6.1"
+version = "0.7.0"
 description = "Turn videos, courses and books into Markdown notes and Claude skills using OmniRoute and AI-Hub models."
 requires-python = ">=3.12"
 dependencies = [
@@ -16,6 +16,8 @@ dependencies = [
   "numpy>=1.26",       # meaning search (vector math for the note index)
   "argon2-cffi>=23.1", # web sign-in (AoN Sign-In Spec): wheels for Windows, amd64 and arm64
   "bcrypt>=4.1",       # needed by the vendored aon_signin module (old bcrypt hashes)
+  "cryptography>=42",  # AoN Sign-In 2.0.1: AES-256-GCM for the authenticator secret (wheels for Windows, amd64, arm64)
+  "segno>=1.6",        # AoN Sign-In 2.0.1: QR code for the authenticator app (pure Python)
 ]
 
 [project.optional-dependencies]

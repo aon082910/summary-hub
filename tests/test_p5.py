@@ -11,7 +11,9 @@ from test_p2 import settings
 LAN = ("192.168.1.50", 50000)
 WAN = ("8.8.8.8", 50000)
 PW = "correct horse battery"
-SAME = {"Sec-Fetch-Site": "same-origin"}   # what a browser sends with the app's own forms
+# What a browser on a plain-HTTP LAN address sends with the app's own forms: a real Origin and no
+# Sec-Fetch-Site (browsers send Sec-Fetch-Site only to secure origins; AoN Sign-In 2.0.1, S-CSRF-6).
+SAME = {"Origin": "http://testserver"}
 
 
 def app_for(tmp_path, **env):
@@ -133,7 +135,8 @@ def test_forged_and_cross_site(tmp_path):
     assert plain.post("/worker/pause").status_code == 403
     assert plain.post("/worker/pause", headers={"X-AoN-Request": "1"}).status_code == 303
     # Origin: null with Sec-Fetch-Site same-origin passes (S-CSRF-6)
-    assert c.post("/worker/pause", headers={"origin": "null"}).status_code == 303
+    assert c.post("/worker/pause", headers={"origin": "null", "Sec-Fetch-Site": "same-origin"}).status_code == 303
+    assert c.post("/worker/pause", headers={"origin": "null"}).status_code == 403   # null alone is not same-origin
 
 
 def test_reset_password(tmp_path):

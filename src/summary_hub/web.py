@@ -23,15 +23,18 @@ from jinja2 import DictLoader, Environment, select_autoescape
 
 from . import __version__, books, courses, intake, mdview, runner, skills, sources
 from . import auth as auth_mod
-from .aon_signin import Proxies, SESSION_MAX_AGE, session_cookie
-from .auth import MIN_PASSWORD, SESSION_SECONDS, Auth
+from .aon_signin import OIDC_STATE_TTL, SECOND_STEP_TTL, Proxies, SESSION_MAX_AGE, hash_token, session_cookie
+from .auth import MIN_PASSWORD, SESSION_SECONDS, STEP, Auth
+from .signin2 import BLOCKED as S_BLOCKED, DONE, ENDED, LINKED, STEP as S_STEP, SecondStepError, qr_data_uri
 from .config import Settings, load_settings
 from .library import Catalog
 
 log = logging.getLogger(__name__)
 
 COOKIE = "summary_hub_session"
-PUBLIC = {"/healthz", "/login", "/setup", "/favicon.ico"}
+STEP_COOKIE = "summary_hub_step"   # pending second step (S-2FA-5), 5 minutes
+OIDC_COOKIE = "summary_hub_oidc"   # single sign-on browser binding (S-OIDC-3), 10 minutes
+PUBLIC = {"/healthz", "/login", "/login/code", "/setup", "/favicon.ico", "/auth/oidc/start", "/auth/oidc/callback"}
 UPLOAD_EXT = sources.MEDIA_EXT | books.BOOK_INBOX_EXT | {".csv", ".url"}
 MAX_UPLOAD = int(os.environ.get("SUMMARY_HUB_MAX_UPLOAD_MB", "4096")) * 1024 * 1024
 
@@ -160,6 +163,7 @@ input[type=text],input[type=password],textarea{width:100%;padding:8px;border:1px
 button{padding:7px 14px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:#fff;font:inherit;cursor:pointer}
 button.plain{background:transparent;color:var(--accent)}button.danger{background:var(--bad);border-color:var(--bad)}
 form.inline{display:inline}.md{line-height:1.6;max-width:62em}.md h1{font-size:1.5em}.md h2{font-size:1.2em;margin-top:1.4em}.md ul,.md ol{padding-left:1.4em}.md code{background:#12151b;padding:1px 5px;border-radius:4px;font-size:.92em}.md table{border-collapse:collapse}.md th,.md td{border:1px solid #2a2f3a;padding:4px 8px}details.front{margin:10px 0}details.front summary{cursor:pointer;color:#8b93a5}
+ul.codes{columns:2;list-style:none;padding:0}ul.codes li{margin:3px 0}img.qr{background:#fff;padding:8px}code.wrap{word-break:break-all}
 pre.note{white-space:pre-wrap;word-wrap:break-word;font:14px/1.55 ui-monospace,Consolas,monospace;margin:0}
 .msg{padding:8px 12px;border-radius:6px;background:var(--bg);margin-bottom:12px}
 a{color:var(--accent)}
@@ -177,7 +181,65 @@ T = {
 <h1>Log in</h1><form method="post" action="/login">
 <p><label>User<input type="text" name="user" value="{{ user }}" autocomplete="username"></label></p>
 <p><label>Password<input type="password" name="password" autocomplete="current-password" autofocus></label></p>
-<button>Log in</button></form></div>{% endblock %}""",
+<button>Log in</button></form>
+{% if sso %}<p style="margin-top:12px"><a href="/auth/oidc/start">Log in with single sign-on</a></p>{% endif %}</div>{% endblock %}""",
+    "code.html": """{% extends "base.html" %}{% block body %}<div class="card" style="max-width:380px;margin:60px auto">
+<h1>Second step</h1><p>Enter the 6-digit code from your authenticator app, or one of your backup codes.</p>
+<form method="post" action="/login/code">
+<p><label>Code<input type="text" name="code" autocomplete="one-time-code" maxlength="40" autofocus></label></p>
+<button>Log in</button></form>
+<form method="post" action="/login/code" style="margin-top:10px"><button class="plain" name="cancel" value="1">Cancel</button></form>
+</div>{% endblock %}""",
+    "security.html": """{% extends "base.html" %}{% block body %}
+{% if codes %}<div class="card" style="max-width:560px"><h1>Your backup codes</h1>
+<p>Write these down or print them now. Each one works once, in place of an authenticator code. They are not shown again.</p>
+<ul class="codes">{% for c in codes %}<li><code>{{ c }}</code></li>{% endfor %}</ul>
+<p><a href="/settings/security">Done</a></p></div>
+{% elif enrol %}<div class="card" style="max-width:560px"><h1>Add Summary-Hub to your authenticator app</h1>
+{% if enrol.qr %}<p><img class="qr" src="{{ enrol.qr }}" alt="QR code for your authenticator app" width="220" height="220"></p>{% endif %}
+<p>Scan the code, or type this key into the app by hand:</p><p><code class="wrap">{{ enrol.secret }}</code></p>
+<p class="muted">Address for apps that take one: <code class="wrap">{{ enrol.uri }}</code></p>
+<p>The key is shown only now. Then enter the 6-digit code the app shows:</p>
+<form method="post" action="/settings/security/confirm">
+<p><label>Code<input type="text" name="code" autocomplete="one-time-code" inputmode="numeric" maxlength="10" autofocus></label></p>
+<button>Turn on</button></form>
+<form method="post" action="/settings/security/cancel" style="margin-top:10px"><button class="plain">Cancel</button></form></div>
+{% else %}<div class="card" style="max-width:560px"><h1>Second step</h1>
+{% if on %}<p>The second step is <b>on</b>. After your password, Summary-Hub asks for a code from your authenticator app.
+Backup codes left: <b>{{ backup_left }}</b>.</p>
+<h2>New backup codes</h2><p class="muted">Replaces every unused backup code.</p>
+<form method="post" action="/settings/security/backup">
+<p><label>Password<input type="password" name="password" autocomplete="current-password"></label></p>
+<p><label>Authenticator or backup code<input type="text" name="code" autocomplete="one-time-code" maxlength="40"></label></p>
+<button>Make new backup codes</button></form>
+<h2 style="margin-top:16px">Turn off</h2><form method="post" action="/settings/security/off">
+<p><label>Password<input type="password" name="password" autocomplete="current-password"></label></p>
+<p><label>Authenticator or backup code<input type="text" name="code" autocomplete="one-time-code" maxlength="40"></label></p>
+<button class="danger">Turn the second step off</button></form>
+{% else %}<p>The second step is <b>off</b>. With it on, logging in needs your password and a code from an authenticator
+app on your phone (for example Aegis, 2FAS, Google Authenticator or 1Password).</p>
+<form method="post" action="/settings/security/on">
+<p><label>Password<input type="password" name="password" autocomplete="current-password"></label></p>
+<button>Set up the second step</button></form>{% endif %}</div>
+{% if sso %}<div class="card" style="max-width:560px"><h1>Single sign-on</h1>
+{% if link_ready %}<p>Confirmed. Log in at your provider as the person who should open this account.</p>
+<p><a href="/auth/oidc/link">Continue to the provider</a></p>
+{% elif linked %}<p>Single sign-on is <b>linked</b> to this account.
+{% if provider_2fa %}Logging in that way skips Summary-Hub's own second step (OIDC_PROVIDER_2FA is on).
+{% else %}Summary-Hub still asks for its own second step after it.{% endif %}</p>
+<form method="post" action="/settings/security/unlink">
+<p><label>Password<input type="password" name="password" autocomplete="current-password"></label></p>
+<p><label>Authenticator code<input type="text" name="code" autocomplete="one-time-code" maxlength="10"></label></p>
+<button>Remove the link</button></form>
+{% elif not on %}<p>Single sign-on is set up but not linked to this account. Turn the second step on first.</p>
+{% elif not password_session %}<p>Log in with your password to link single sign-on.</p>
+{% else %}<p>Link this account to your sign-in at the provider. Confirm with your password and a current authenticator
+code (a backup code does not work here).</p>
+<form method="post" action="/settings/security/link">
+<p><label>Password<input type="password" name="password" autocomplete="current-password"></label></p>
+<p><label>Authenticator code<input type="text" name="code" autocomplete="one-time-code" inputmode="numeric" maxlength="10"></label></p>
+<button>Link single sign-on</button></form>{% endif %}</div>{% endif %}
+{% endif %}{% endblock %}""",
     "setup.html": """{% extends "base.html" %}{% block body %}<div class="card" style="max-width:460px;margin:60px auto">
 <h1>First login</h1>
 <p>Choose the password for <b>{{ user }}</b>. You need the setup code that Summary-Hub printed in its log when it
@@ -361,6 +423,8 @@ Ideas are only added at the end of <code>{{ rel }}</code>; tick them there.</p>
     "settings.html": """{% extends "base.html" %}{% block body %}<div class="card"><h1>Settings</h1><table>
 {% for k, v in info %}<tr><th>{{ k }}</th><td>{{ v }}</td></tr>{% endfor %}</table>
 <p class="muted">Settings come from environment variables (see the README). API keys are never shown.</p></div>
+<div class="card" style="max-width:460px"><h2>Sign-in security</h2><p>Second step with an authenticator app, backup codes and
+single sign-on: <a href="/settings/security">Sign-in security</a>.</p></div>
 <div class="card"><h2>Model tiers</h2><table>{% for t, refs in tiers %}<tr><th>{{ t }}</th><td>{{ refs }}</td></tr>{% endfor %}</table></div>
 <div class="card" style="max-width:460px"><h2>Change password</h2><form method="post" action="/password">
 <p><label>Current password<input type="password" name="old" autocomplete="current-password"></label></p>
@@ -389,10 +453,15 @@ def back(path: str, msg: str = "") -> RedirectResponse:
 # -- app -----------------------------------------------------------------------
 
 def create_app(s: Settings | None = None, *, start_worker: bool = True, workers: int | None = None,
-               announce: Callable[[str], None] | None = None) -> FastAPI:
-    """announce receives each new setup code; the default prints it to the log (tests pass their own)."""
+               announce: Callable[[str], None] | None = None, sso_http=None) -> FastAPI:
+    """announce receives each new setup code; the default prints it to the log (tests pass their own).
+    sso_http replaces the provider requests of single sign-on (tests)."""
     s = s or load_settings()
-    auth = Auth(s.data_dir / "auth.json", announce=announce or auth_mod.announce_code)
+    auth = Auth(s.data_dir / "auth.json", announce=announce or auth_mod.announce_code, key_file=s.key_file,
+                sso=s.sso, sso_http=sso_http)
+    auth.sealer.ensure()                   # the key for authenticator secrets, made at first start (S-2FA-2)
+    if not s.sso.enabled:
+        auth_mod.log("single sign-on is off (OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_REDIRECT_URL are not all set)")
     proxies, bad = Proxies.parse(os.environ.get("TRUSTED_PROXIES", ""))   # S-NET-1: empty = trust nobody
     for b in bad:
         auth_mod.log(f"TRUSTED_PROXIES: ignored {b!r} (not an IP address or CIDR)")
@@ -453,7 +522,8 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
                 mcp_fails[who] = tries + [now]
                 return PlainTextResponse("unauthorized", status_code=401, headers={"WWW-Authenticate": "Bearer"})
             return await call_next(request)
-        if path not in PUBLIC and not auth.check_session(request.cookies.get(COOKIE)):
+        request.state.session_method = auth.session_method(request.cookies.get(COOKIE)) or ""
+        if path not in PUBLIC and not request.state.session_method:
             if request.method != "GET":
                 return PlainTextResponse("log in first", status_code=401)
             auth.ensure_setup()
@@ -473,9 +543,13 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
         (cloudflared) adds forwarding headers, so its requests are never local."""
         return proxies.client(peer(request), request.headers.raw)
 
+    def https(request: Request) -> bool:
+        return proxies.is_https(peer(request), request.headers.raw, tls=request.url.scheme == "https")
+
     def set_session(resp: Response, token: str, request: Request) -> Response:
-        secure = proxies.is_https(peer(request), request.headers.raw, tls=request.url.scheme == "https")
-        resp.set_cookie(**session_cookie(COOKIE, token, secure, min(SESSION_SECONDS, SESSION_MAX_AGE)))
+        resp.set_cookie(**session_cookie(COOKIE, token, https(request), min(SESSION_SECONDS, SESSION_MAX_AGE)))
+        if auth.security.is_on() and auth.security.backup_left() == 0:
+            resp.headers["location"] = "/settings/security?msg=" + quote("you have no backup codes left; make a new set below")
         return resp
 
     def end_cookie(resp: Response, request: Request) -> Response:
@@ -514,15 +588,175 @@ def create_app(s: Settings | None = None, *, start_worker: bool = True, workers:
         auth.ensure_setup()
         if not auth.has_password():
             return RedirectResponse("/setup", status_code=303)
-        return page("login.html", request, nav=False, title="Log in", user=auth.user)
+        return page("login.html", request, nav=False, title="Log in", user=auth.user, sso=s.sso.enabled)
 
     @app.post("/login")
     def login(request: Request, user: str = Form(""), password: str = Form("")):
-        token, msg = auth.login(user, password, client(request)[0])
+        who = client(request)[0]
+        token, msg = auth.login(user, password, who)
+        if msg == STEP:                    # S-2FA-5: no session until the code is right
+            auth.end_session(request.cookies.get(COOKIE))
+            return step_page(request, auth.two.begin_step(who).token)
         if not token:
             status = 429 if msg.startswith("too many") else 401
-            return page("login.html", request, status, nav=False, user=user, msg=msg)
+            return page("login.html", request, status, nav=False, user=user, msg=msg, sso=s.sso.enabled)
+        auth.end_session(request.cookies.get(COOKIE))
         return set_session(back("/"), token, request)
+
+    # -- second step (S-2FA-5) --
+    def step_page(request: Request, token: str) -> Response:
+        r = RedirectResponse("/login/code", status_code=303)
+        r.set_cookie(**session_cookie(STEP_COOKIE, token, https(request), SECOND_STEP_TTL))
+        return r
+
+    def clear_step(request: Request, r: Response) -> Response:
+        r.set_cookie(**session_cookie(STEP_COOKIE, "", https(request), 0))
+        return r
+
+    @app.get("/login/code")
+    def code_form(request: Request):
+        if not auth.two.steps.peek(request.cookies.get(STEP_COOKIE) or ""):
+            return clear_step(request, RedirectResponse("/login", status_code=303))
+        return page("code.html", request, nav=False, title="Second step")
+
+    @app.post("/login/code")
+    def code_submit(request: Request, code: str = Form(""), cancel: str = Form("")):
+        token = request.cookies.get(STEP_COOKIE) or ""
+        if cancel:
+            auth.two.cancel_step(token)
+            return clear_step(request, RedirectResponse("/login", status_code=303))
+        out = auth.two.finish_step(client(request)[0], token, code)
+        if out.result == DONE:
+            auth.end_session(request.cookies.get(COOKIE))
+            return clear_step(request, set_session(back("/"), auth.make_session(out.via), request))
+        if out.result == ENDED:
+            return clear_step(request, back("/login", out.message.lower().rstrip(".")))
+        return page("code.html", request, 429 if out.result == S_BLOCKED else 401, nav=False, title="Second step",
+                    msg=out.message)
+
+    # -- single sign-on (S-OIDC-*); every address answers 404 while it is off --
+    def sso_redirect(request: Request, start) -> Response:
+        r = RedirectResponse(start.url, status_code=302)
+        r.set_cookie(**session_cookie(OIDC_COOKIE, start.binding, https(request), OIDC_STATE_TTL))
+        return r
+
+    @app.get("/auth/oidc/start")
+    def oidc_start(request: Request):
+        if not s.sso.enabled:
+            return PlainTextResponse("not found", status_code=404)
+        out, start = auth.two.sso_start(client(request)[0])
+        return back("/login", out.message) if start is None else sso_redirect(request, start)
+
+    @app.get("/auth/oidc/link")
+    def oidc_link(request: Request):
+        if not s.sso.enabled:
+            return PlainTextResponse("not found", status_code=404)
+        if request.state.session_method != "password":
+            return back("/settings/security", "log in with your password to link single sign-on")
+        out, start = auth.two.link_start(client(request)[0], hash_token(request.cookies.get(COOKIE) or ""))
+        return back("/settings/security", out.message) if start is None else sso_redirect(request, start)
+
+    @app.get("/auth/oidc/callback")
+    def oidc_callback(request: Request):
+        if not s.sso.enabled:
+            return PlainTextResponse("not found", status_code=404)
+        method = request.state.session_method
+        out = auth.two.sso_finish(client(request)[0], dict(request.query_params),
+                                  request.cookies.get(OIDC_COOKIE) or "", auth.user if method else None,
+                                  method == "password")
+        if out.result == LINKED:
+            r = back("/settings/security", "single sign-on is linked to this account")
+        elif out.result == DONE:
+            auth.end_session(request.cookies.get(COOKIE))
+            r = set_session(back("/"), auth.make_session("sso"), request)
+        elif out.result == S_STEP:
+            auth.end_session(request.cookies.get(COOKIE))
+            r = step_page(request, out.token)
+        else:
+            r = back("/settings/security" if method else "/login", out.message)
+        r.set_cookie(**session_cookie(OIDC_COOKIE, "", https(request), 0))
+        return r
+
+    # -- the second step and the SSO link, on the Sign-in security page --
+    def security_page(request: Request, status: int = 200, **ctx) -> HTMLResponse:
+        r = page("security.html", request, status, title="Sign-in security", active="/settings",
+                 on=auth.security.is_on(), backup_left=auth.security.backup_left(), sso=s.sso.enabled,
+                 linked=bool(auth.security.oidc_key()), password_session=request.state.session_method == "password",
+                 provider_2fa=s.sso.provider_2fa, **ctx)
+        r.headers["Cache-Control"] = "no-store"
+        return r
+
+    @app.get("/settings/security")
+    def security_get(request: Request):
+        return security_page(request)
+
+    @app.post("/settings/security/on")
+    def security_on(request: Request, password: str = Form("")):
+        if err := auth.confirm_owner(client(request)[0], password, ""):
+            return security_page(request, 400, msg=err)
+        try:
+            secret, uri = auth.security.begin()
+        except SecondStepError as e:
+            return security_page(request, 400, msg=str(e))
+        auth_mod.log(f"second step: new authenticator secret made user={auth.user}")
+        return security_page(request, enrol={"secret": secret, "uri": uri, "qr": qr_data_uri(uri)})
+
+    @app.post("/settings/security/confirm")
+    def security_confirm(request: Request, code: str = Form("")):
+        try:
+            codes = auth.security.confirm(code)
+        except SecondStepError as e:
+            return security_page(request, 400, msg=str(e))
+        if codes is None:
+            return security_page(request, 400, msg="that code is not right; check the time on your phone and start again")
+        auth_mod.log(f"second step turned on user={auth.user} client={client(request)[0]}")
+        return security_page(request, codes=codes)
+
+    @app.post("/settings/security/cancel")
+    def security_cancel():
+        auth.security.cancel()
+        return back("/settings/security")
+
+    @app.post("/settings/security/off")
+    def security_off(request: Request, password: str = Form(""), code: str = Form("")):
+        if err := auth.confirm_owner(client(request)[0], password, code):
+            return security_page(request, 400, msg=err)
+        auth.security.turn_off()
+        auth_mod.log(f"second step turned off user={auth.user} client={client(request)[0]}")
+        return back("/settings/security", "the second step is off")
+
+    @app.post("/settings/security/backup")
+    def security_backup(request: Request, password: str = Form(""), code: str = Form("")):
+        if err := auth.confirm_owner(client(request)[0], password, code):
+            return security_page(request, 400, msg=err)
+        try:
+            codes = auth.security.new_backup_codes()
+        except SecondStepError as e:
+            return security_page(request, 400, msg=str(e))
+        auth_mod.log(f"new backup codes made user={auth.user} client={client(request)[0]}")
+        return security_page(request, codes=codes)
+
+    @app.post("/settings/security/link")
+    def security_link(request: Request, password: str = Form(""), code: str = Form("")):
+        """Hand bind (S-OIDC-8): a password session, the password and a current authenticator code."""
+        if not s.sso.enabled:
+            return PlainTextResponse("not found", status_code=404)
+        if request.state.session_method != "password":
+            return security_page(request, 403, msg="log in with your password to link single sign-on")
+        if not auth.security.is_on():
+            return security_page(request, 400, msg="turn the second step on first")
+        if err := auth.confirm_owner(client(request)[0], password, code, backup_ok=False):
+            return security_page(request, 400, msg=err)
+        auth.two.grant_link(hash_token(request.cookies.get(COOKIE) or ""))
+        return security_page(request, link_ready=True)
+
+    @app.post("/settings/security/unlink")
+    def security_unlink(request: Request, password: str = Form(""), code: str = Form("")):
+        if err := auth.confirm_owner(client(request)[0], password, code, backup_ok=False):
+            return security_page(request, 400, msg=err)
+        auth.security.unbind()
+        auth_mod.log(f"single sign-on link removed by hand user={auth.user} client={client(request)[0]}")
+        return back("/settings/security", "single sign-on is no longer linked")
 
     # -- signed in --
     @app.post("/logout")
